@@ -1,0 +1,2 @@
+# Lets the user who sits at the computer control the board. Without this only root may.
+KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5730", TAG+="uaccess"

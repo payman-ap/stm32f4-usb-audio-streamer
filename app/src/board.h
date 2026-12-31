@@ -20,6 +20,7 @@ class Board : public QObject
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    Q_PROPERTY(bool noAccess READ noAccess NOTIFY connectedChanged) // connected, but this user may not control it
 
     // Settings: see firmware/src/settings.h
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY settingsChanged)
@@ -75,6 +76,7 @@ public:
     ~Board() override;
 
     bool connected() const { return m_connected; }
+    bool noAccess() const { return m_noAccess; }
     int mode() const { return m_settings[Mode]; }
     int angle() const { return m_settings[Angle]; }
     int front() const { return m_settings[Front]; }
@@ -164,7 +166,7 @@ private:
     void findMatching();
     void command(int code, int number, const QByteArray &text = {});
 
-    bool m_connected = false;
+    bool m_connected = false, m_noAccess = false;
     Values m_settings{};
     Status m_status;
     QStringList m_sounds;

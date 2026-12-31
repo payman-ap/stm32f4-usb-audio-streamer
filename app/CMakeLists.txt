@@ -25,16 +25,32 @@ qt_add_qml_module(streamer
     src/beampattern.cpp src/beampattern.h
     src/board.cpp src/board.h
     src/eqcurve.cpp src/eqcurve.h
-    src/endpoint.cpp src/endpoint.h
-    src/miccapture.cpp src/miccapture.h
+    src/hidlink.h src/miccapture.h
     src/signalview.cpp src/signalview.h
-    src/speaker.cpp src/speaker.h
+    src/speaker.h
     src/spscring.h)
 target_include_directories(streamer PUBLIC src ../firmware/src) # beam_table.h, equaliser.h
-target_compile_definitions(streamer PUBLIC NOMINMAX UNICODE _UNICODE)
-target_compile_options(streamer PRIVATE /W4 /wd4702) # 4702: from Qt headers
-target_link_libraries(streamer PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia
-  PRIVATE hid setupapi ole32 avrt)
+target_link_libraries(streamer PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia)
+
+option(PORTABLE_AUDIO "On Windows: use the sound code for Linux, to test it" OFF)
+if(WIN32)
+  target_sources(streamer PRIVATE src/hidlink_windows.cpp)
+  target_compile_definitions(streamer PUBLIC NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(streamer PRIVATE hid setupapi ole32 avrt)
+else()
+  target_sources(streamer PRIVATE src/hidlink_linux.cpp)
+endif()
+if(WIN32 AND NOT PORTABLE_AUDIO)
+  target_sources(streamer PRIVATE src/endpoint.cpp src/endpoint.h src/miccapture_windows.cpp src/speaker_windows.cpp)
+else()
+  target_sources(streamer PRIVATE src/miccapture_qt.cpp src/speaker_pactl.cpp)
+  target_compile_definitions(streamer PRIVATE STREAMER_PORTABLE_AUDIO)
+endif()
+if(MSVC)
+  target_compile_options(streamer PRIVATE /W4 /wd4702) # 4702: from Qt headers
+else()
+  target_compile_options(streamer PRIVATE -Wall -Wextra)
+endif()
 
 qt_add_executable(AudioStreamer WIN32 src/main.cpp)
 target_link_libraries(AudioStreamer PRIVATE streamer streamerplugin)

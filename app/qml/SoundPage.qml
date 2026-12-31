@@ -11,7 +11,7 @@ ColumnLayout {
         enabled: Speaker.available
         LabeledSlider {
             objectName: "volumeSlider"
-            label: qsTr("Volume (same as in Windows)")
+            label: qsTr("Volume (same as in the system)")
             from: 0; to: 100
             value: Speaker.volume * 100
             valueText: Speaker.muted ? qsTr("Muted") : Math.round(Speaker.volume * 100) + " %"
@@ -29,13 +29,13 @@ ColumnLayout {
             visible: Speaker.available
             spacing: 12
             Text {
-                text: Speaker.isDefault ? qsTr("Windows plays its sound on the board.")
-                                        : qsTr("Windows plays its sound on another device.")
+                text: Speaker.isDefault ? qsTr("This computer plays its sound on the board.")
+                                        : qsTr("This computer plays its sound on another device.")
                 color: Theme.dim
                 font.pixelSize: 13
                 Layout.fillWidth: true
             }
-            Chip { text: qsTr("Choose in Windows"); onClicked: Qt.openUrlExternally("ms-settings:sound") }
+            Chip { visible: Qt.platform.os === "windows"; text: qsTr("Choose in Windows"); onClicked: Qt.openUrlExternally("ms-settings:sound") }
         }
     }
 

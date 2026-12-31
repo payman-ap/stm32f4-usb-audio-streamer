@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <numbers>
 
 namespace {
@@ -35,6 +36,31 @@ void fft(std::vector<std::complex<float>> &x)
         }
     }
 }
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 11, 0) || defined(STREAMER_PORTABLE_AUDIO)
+#define STREAMER_PULL
+// Older Qt fetches the sound from a QIODevice instead of calling a function
+class PullDevice : public QIODevice
+{
+public:
+    explicit PullDevice(std::function<void(std::span<float>)> fill) : m_fill(std::move(fill)) { open(ReadOnly); }
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return 1 << 20; } // never ends
+    bool seek(qint64) override { return false; } // Qt tries it, and the original prints a warning
+
+protected:
+    qint64 readData(char *data, qint64 bytes) override
+    {
+        const size_t samples = size_t(bytes) / (2 * sizeof(float)) * 2; // whole stereo frames
+        m_fill({reinterpret_cast<float *>(data), samples});
+        return qint64(samples * sizeof(float));
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    std::function<void(std::span<float>)> m_fill;
+};
+#endif
 } // namespace
 
 AudioEngine::AudioEngine(QObject *parent)
@@ -86,7 +112,7 @@ void AudioEngine::setVolume(double v)
 
 QStringList AudioEngine::outputs() const
 {
-    QStringList names{tr("Windows default")};
+    QStringList names{tr("Default of this computer")};
     for (const QAudioDevice &d : QMediaDevices::audioOutputs()) names << d.description();
     return names;
 }
@@ -131,11 +157,17 @@ void AudioEngine::updateSink()
     m_forListening.skip(m_forListening.available()); // no sound card thread is reading now
     m_wantListening = !m_sinkPlaysTake;
     m_sink = std::make_unique<QAudioSink>(device, format);
+#ifdef STREAMER_PULL
+    m_sink->setBufferSize(2880 * format.bytesPerFrame());
+    m_pull = std::make_unique<PullDevice>([this](std::span<float> out) { fillOutput(out, 2); });
+    m_sink->start(m_pull.get());
+#else
     m_sink->setBufferFrameCount(960);
-    m_sink->start([this](QSpan<float> out) { fillOutput(out, 2); });
+    m_sink->start([this](QSpan<float> out) { fillOutput({out.data(), size_t(out.size())}, 2); });
+#endif
 }
 
-void AudioEngine::fillOutput(QSpan<float> out, int channels)
+void AudioEngine::fillOutput(std::span<float> out, int channels)
 {
     const float gain = m_gain.load(std::memory_order_relaxed);
     const size_t frames = size_t(out.size()) / channels;

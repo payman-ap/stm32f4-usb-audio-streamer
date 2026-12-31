@@ -1,17 +1,12 @@
 #include "board.h"
-
-#include <windows.h>
-#include <hidsdi.h>
-#include <setupapi.h>
+#include "hidlink.h"
 
 #include <chrono>
 #include <cstring>
-#include <optional>
-#include <string>
 #include <vector>
 
 namespace {
-constexpr int ReportBytes = 64;
+constexpr int ReportBytes = HidLink::ReportBytes;
 constexpr int ProtocolVersion = 1;
 constexpr int PlayCommand = 255; // instead of a setting
 constexpr int UseCommand = 254;
@@ -21,72 +16,7 @@ constexpr int PresetCount = 10;
 constexpr int PresetNameBytes = 28; // with the 0 at the end
 constexpr int PresetKeep = -128;
 constexpr int MatchReadings = 60; // 3 s
-using Report = std::array<unsigned char, ReportBytes>;
-
-std::wstring findBoard()
-{
-    GUID guid;
-    HidD_GetHidGuid(&guid);
-    HDEVINFO devices = SetupDiGetClassDevsW(&guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (devices == INVALID_HANDLE_VALUE) return {};
-    std::wstring found;
-    SP_DEVICE_INTERFACE_DATA data{};
-    data.cbSize = sizeof(data);
-    for (DWORD i = 0; found.empty() && SetupDiEnumDeviceInterfaces(devices, nullptr, &guid, i, &data); ++i) {
-        DWORD bytes = 0;
-        SetupDiGetDeviceInterfaceDetailW(devices, &data, nullptr, 0, &bytes, nullptr);
-        if (bytes < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) continue;
-        std::vector<unsigned char> buffer(bytes);
-        auto *detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(buffer.data());
-        detail->cbSize = sizeof(*detail);
-        if (!SetupDiGetDeviceInterfaceDetailW(devices, &data, detail, bytes, nullptr, nullptr)) continue;
-        std::wstring path = detail->DevicePath;
-        for (wchar_t &c : path) c = static_cast<wchar_t>(towlower(c));
-        if (path.find(L"vid_0483&pid_5730") != std::wstring::npos) found = path;
-    }
-    SetupDiDestroyDeviceInfoList(devices);
-    return found;
-}
-
-class Link
-{
-public:
-    ~Link() { close(); }
-    bool isOpen() const { return m_handle != INVALID_HANDLE_VALUE; }
-    bool open()
-    {
-        const std::wstring path = findBoard();
-        if (path.empty()) return false;
-        m_handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, 0, nullptr);
-        return isOpen();
-    }
-    void close()
-    {
-        if (isOpen()) CloseHandle(m_handle);
-        m_handle = INVALID_HANDLE_VALUE;
-    }
-    std::optional<Report> read(unsigned char number)
-    {
-        Report r{};
-        r[0] = number;
-        if (!HidD_GetFeature(m_handle, r.data(), ReportBytes)) return std::nullopt;
-        return r;
-    }
-    bool write(int setting, int value)
-    {
-        Report r{};
-        r[0] = 1;
-        r[1] = static_cast<unsigned char>(setting);
-        r[2] = static_cast<unsigned char>(value);
-        r[3] = static_cast<unsigned char>(value >> 8);
-        return write(r);
-    }
-    bool write(Report r) { return HidD_SetFeature(m_handle, r.data(), ReportBytes); }
-
-private:
-    HANDLE m_handle = INVALID_HANDLE_VALUE;
-};
+using Report = HidLink::Report;
 
 template<typename T> T get(const Report &r, int offset)
 {
@@ -194,9 +124,17 @@ void Board::findMatching()
 void Board::run()
 {
     using namespace std::chrono;
-    Link link;
+    HidLink link;
     int turn = 0;
     int presetChanges = -1; // the board's counter when the presets were read
+    const auto write = [&link](int setting, int value) {
+        Report r{};
+        r[0] = 1;
+        r[1] = static_cast<unsigned char>(setting);
+        r[2] = static_cast<unsigned char>(value);
+        r[3] = static_cast<unsigned char>(value >> 8);
+        return link.write(r);
+    };
     const auto setConnected = [this](bool on) {
         QMetaObject::invokeMethod(this, [this, on] {
             if (m_connected == on) return;
@@ -213,7 +151,13 @@ void Board::run()
                 m_commands.clear();
                 m_toWrite.clear(); // changes made while disconnected are not applied later
             }
-            if (!link.open()) {
+            const HidLink::Result result = link.open();
+            QMetaObject::invokeMethod(this, [this, noAccess = result == HidLink::NoAccess] {
+                if (m_noAccess == noAccess) return;
+                m_noAccess = noAccess;
+                emit connectedChanged();
+            });
+            if (result != HidLink::Opened) {
                 for (int i = 0; i < 10 && !m_stop; ++i) std::this_thread::sleep_for(50ms);
                 continue;
             }
@@ -231,7 +175,7 @@ void Board::run()
             writesSeen = m_writes;
         }
         bool ok = true;
-        for (const auto &[id, value] : writes) ok = ok && link.write(id, value);
+        for (const auto &[id, value] : writes) ok = ok && write(id, value);
 
         for (const Report &r : commands) ok = ok && link.write(r);
 

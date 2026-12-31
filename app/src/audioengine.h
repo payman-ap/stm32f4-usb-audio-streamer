@@ -5,12 +5,14 @@
 #include "spscring.h"
 
 #include <QAudioSink>
+#include <QIODevice>
 #include <QMediaDevices>
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
+#include <span>
 #include <vector>
 
 class AudioEngine : public QObject
@@ -71,10 +73,11 @@ private:
     void tick();
     void analyse();
     void updateSink();
-    void fillOutput(QSpan<float> out, int channels); // sound card thread
+    void fillOutput(std::span<float> out, int channels); // sound card thread
 
     QMediaDevices m_devices;
-    QByteArray m_outputId; // empty = Windows default
+    QByteArray m_outputId; // empty = default of the system
+    std::unique_ptr<QIODevice> m_pull; // only for Qt before 6.11
     std::unique_ptr<QAudioSink> m_sink;
     std::atomic<float> m_gain{0.5f};
     double m_volume = 0.5;

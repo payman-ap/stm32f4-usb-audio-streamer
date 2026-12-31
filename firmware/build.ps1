@@ -1,10 +1,15 @@
 # Builds the firmware with the tools inside STM32CubeIDE.
 #   .\build.ps1          build only
 #   .\build.ps1 -Flash   build, then flash through the ST-Link
-param([switch]$Flash)
+#   .\build.ps1 -CubeIDE <folder with "plugins">   if it is not in C:\ST
+param([switch]$Flash, [string]$CubeIDE)
 $ErrorActionPreference = 'Stop'
 
-$plugins = 'C:\ST\STM32CubeIDE\STM32CubeIDE\plugins'
+if (-not $CubeIDE) {
+    $CubeIDE = Get-ChildItem 'C:\ST\*\STM32CubeIDE' -Directory -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+}
+if (-not $CubeIDE) { throw 'STM32CubeIDE not found. Give its folder: .\build.ps1 -CubeIDE C:\ST\STM32CubeIDE\STM32CubeIDE' }
+$plugins = "$CubeIDE\plugins"
 function Find-Tool($plugin, $exe) {
     $t = Get-ChildItem "$plugins\*externaltools.$plugin*\tools\bin\$exe" | Sort-Object FullName | Select-Object -Last 1
     if (-not $t) { throw "$exe not found in $plugins" }

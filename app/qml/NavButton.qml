@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 AbstractButton {
     id: button
-    property string glyph
+    property string drawing // SVG path, 24 x 24
     property bool selected: false
     Layout.fillWidth: true
     implicitHeight: 46
@@ -16,13 +17,21 @@ AbstractButton {
         border.color: Theme.accent
     }
     contentItem: RowLayout {
-        spacing: 14
-        Text {
-            text: button.glyph
-            font.family: "Segoe Fluent Icons"
-            font.pixelSize: 18
-            color: button.selected ? Theme.accent : Theme.dim
-            Layout.leftMargin: 10
+        spacing: 11
+        Shape {
+            Layout.preferredWidth: 24
+            Layout.preferredHeight: 24
+            scale: 0.85
+            preferredRendererType: Shape.CurveRenderer
+            Layout.leftMargin: 7
+            ShapePath {
+                strokeColor: button.selected ? Theme.accent : Theme.dim
+                strokeWidth: 1.7
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: button.drawing }
+            }
         }
         Text {
             text: button.text

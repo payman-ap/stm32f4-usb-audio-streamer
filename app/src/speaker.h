@@ -1,5 +1,5 @@
-// Volume of the board's sound output: the same value as the Windows volume control, which
-// Windows sends to the board.
+// Volume of the board's sound output: the same value as the volume control of the system, which
+// sends it to the board. speaker_windows.cpp, and speaker_pactl.cpp for Linux.
 #pragma once
 #include <QObject>
 #include <QTimer>
@@ -12,10 +12,10 @@ class Speaker : public QObject
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(bool available READ available NOTIFY changed)
-    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed) // 0 to 1, like in Windows
+    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed) // 0 to 1, like the system shows it
     Q_PROPERTY(double db READ db NOTIFY changed)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY changed)
-    Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed) // Windows plays sound here
+    Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed) // the system plays sound here
 
 public:
     explicit Speaker(QObject *parent = nullptr);

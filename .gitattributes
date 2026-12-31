@@ -1,0 +1,3 @@
+# Shell scripts must have Linux line ends, also when copied from Windows
+*.sh text eol=lf
+*.rules text eol=lf

@@ -6,7 +6,9 @@
 #include <avrt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <thread>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -38,18 +40,28 @@ ComPtr<IAudioClient2> openClient(IMMDevice *device, bool raw, HANDLE event)
 }
 } // namespace
 
-MicCapture::MicCapture(Handler handler) : m_handler(std::move(handler))
+struct MicCapture::Private
 {
-    m_thread = std::thread([this] { run(); });
-}
+    explicit Private(Handler h) : m_handler(std::move(h)), m_thread([this] { run(); }) {}
+    ~Private()
+    {
+        m_stop = true;
+        m_thread.join();
+    }
+    void run();
+    void record();
 
-MicCapture::~MicCapture()
-{
-    m_stop = true;
-    m_thread.join();
-}
+    Handler m_handler;
+    std::atomic<bool> m_stop{false}, m_running{false}, m_raw{false};
+    std::thread m_thread; // last: it uses the members above
+};
 
-void MicCapture::run()
+MicCapture::MicCapture(Handler handler) : d(std::make_unique<Private>(std::move(handler))) {}
+MicCapture::~MicCapture() = default;
+bool MicCapture::running() const { return d->m_running; }
+bool MicCapture::raw() const { return d->m_raw; }
+
+void MicCapture::Private::run()
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     while (!m_stop) {
@@ -60,7 +72,7 @@ void MicCapture::run()
     CoUninitialize();
 }
 
-void MicCapture::record()
+void MicCapture::Private::record()
 {
     const ComPtr<IMMDevice> device = findBoardEndpoint(eCapture);
     if (!device) return;
