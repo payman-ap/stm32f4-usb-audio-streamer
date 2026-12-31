@@ -1,0 +1,152 @@
+// Clicks through the real window with the real board connected, and checks that the board
+// received the changes. Saves a picture of each page. Settings are restored at the end.
+//   ui_test [folder for the pictures]
+//   ui_test --reconnect    only checks that the app survives a restart of the board, which
+//                          you must do within 20 s
+#include "audioengine.h"
+#include "beampattern.h"
+#include "board.h"
+
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTest>
+#include <cmath>
+#include <cstdio>
+
+static int failures = 0;
+static void check(bool ok, const char *what)
+{
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    std::fflush(stdout);
+    if (!ok) ++failures;
+}
+
+static QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (root->objectName() == name && root->isVisible()) return root;
+    for (QQuickItem *child : root->childItems())
+        if (QQuickItem *found = findItem(child, name)) return found;
+    return nullptr;
+}
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("payman-ap");
+    QCoreApplication::setApplicationName("Audio Streamer test");
+    QQuickStyle::setStyle("Basic");
+    QQmlApplicationEngine qml;
+    int warnings = 0;
+    QObject::connect(&qml, &QQmlEngine::warnings, [&](const QList<QQmlError> &list) {
+        for (const auto &e : list) std::printf("QML: %s\n", qPrintable(e.toString()));
+        warnings += int(list.size());
+    });
+    qml.loadFromModule("Streamer", "Main");
+    if (qml.rootObjects().isEmpty()) return 1;
+    auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().first());
+    auto *board = qml.singletonInstance<Board *>("Streamer", "Board");
+    auto *audio = qml.singletonInstance<AudioEngine *>("Streamer", "AudioEngine");
+    const QString folder = argc > 1 ? argv[1] : ".";
+
+    const auto click = [&](const char *name, double fx = 0.5) {
+        QQuickItem *item = findItem(window->contentItem(), name);
+        if (!item) { check(false, name); return; }
+        const QPointF p = item->mapToScene(QPointF(item->width() * fx, item->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p.toPoint());
+    };
+    const auto picture = [&](const char *name) {
+        QTest::qWait(700);
+        window->grabWindow().save(folder + "/" + name + ".png");
+    };
+    // The board is read again every 0.5 s: a value that stays has arrived there
+    const auto stays = [&](auto value, int expected) { QTest::qWait(1300); return value() == expected; };
+
+    check(QTest::qWaitFor([&] { return board->connected(); }, 5000), "board found");
+    if (!board->connected()) return 1;
+    check(QTest::qWaitFor([&] { return audio->running(); }, 5000), "microphone recording");
+    std::printf("      raw stream without enhancements: %s\n", audio->raw() ? "yes" : "no");
+    if (argc > 1 && QByteArray(argv[1]) == "--reconnect") {
+        audio->setListening(true);
+        audio->setVolume(0);
+        std::printf("restart the board now\n");
+        std::fflush(stdout);
+        check(QTest::qWaitFor([&] { return !board->connected(); }, 20000), "board gone");
+        check(QTest::qWaitFor([&] { return !audio->running(); }, 5000), "recording stopped");
+        check(QTest::qWaitFor([&] { return board->connected() && audio->running(); }, 10000), "both back");
+        QTest::qWait(1500);
+        double level = 0;
+        for (float v : audio->recent()) level += double(v) * v;
+        check(level > 0 && board->mic1Db() > -110, "sound and status arrive again");
+        check(warnings == 0, "no QML warnings");
+        std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
+        return failures != 0;
+    }
+    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain()};
+
+    QTest::qWait(500);
+    check(board->mic1Db() > -110 && board->mic1Db() < 0 && board->cpuLoad() > 5, "status arrives");
+    double sum = 0;
+    for (float v : audio->recent()) sum += double(v) * v;
+    check(sum > 0, "sound arrives in the app");
+
+    click("mode0"); check(stays([&] { return board->mode(); }, 0), "mode: mic 1");
+    click("mode3"); check(stays([&] { return board->mode(); }, 3), "mode: directional");
+    click("muteToggle"); check(stays([&] { return board->mute(); }, 1), "mute on");
+    float loudest = 0;
+    for (float v : audio->recent()) loudest = std::max(loudest, std::abs(v));
+    check(loudest < 1e-6f, "muted output is silent");
+    click("muteToggle"); check(stays([&] { return board->mute(); }, 0), "mute off");
+    picture("home");
+    click("waveformChip"); picture("waveform"); click("spectrumChip");
+
+    click("takeButton");
+    check(audio->takeState() == AudioEngine::Recording, "take: recording");
+    const double volume = audio->volume();
+    audio->setVolume(0); // silent test
+    check(QTest::qWaitFor([&] { return audio->takeState() == AudioEngine::Playing; }, 7000), "take: playing");
+    check(QTest::qWaitFor([&] { return audio->takeState() == AudioEngine::Idle; }, 8000), "take: finished");
+    click("listenToggle"); QTest::qWait(500); check(audio->listening(), "listen live on");
+    click("listenToggle"); check(!audio->listening(), "listen live off");
+    audio->setVolume(volume);
+
+    click("nav1"); QTest::qWait(300);
+    click("gainSlider", 0.5);
+    QQuickItem *gain = findItem(window->contentItem(), "gainSlider");
+    const QPointF middle = gain->mapToScene(QPointF(gain->width() / 2, gain->height() - 15));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, middle.toPoint());
+    check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
+    click("toneButton"); check(stays([&] { return board->test(); }, 2), "test sound on");
+    click("toneButton"); check(stays([&] { return board->test(); }, 0), "test sound off");
+    click("matchButton");
+    check(board->matchProgress() >= 0, "matching runs");
+    check(QTest::qWaitFor([&] { return board->matchProgress() < 0; }, 9000), "matching finishes");
+    std::printf("      correction found: %.1f dB\n", board->trim() / 10.0);
+    picture("mic");
+
+    click("nav2"); QTest::qWait(300);
+    picture("beam_directional");
+    click("front1"); check(stays([&] { return board->front(); }, 1), "front: mic 2");
+    click("mode2"); check(stays([&] { return board->mode(); }, 2), "mode: beam");
+    board->setAngle(45);
+    check(stays([&] { return board->angle(); }, 45), "angle 45");
+    picture("beam");
+    click("nav3"); picture("settings");
+    window->resize(860, 600); click("nav0"); picture("home_small");
+
+    // Independent hand calculations
+    check(std::abs(BeamPattern::gainDb(2, 0, 0, 5000, 90)
+                   - 20 * std::log10(std::cos(3.14159265358979 * 5000 * 0.02 / 343))) < 0.02, "beam pattern: side at 5 kHz");
+    check(std::abs(BeamPattern::gainDb(2, 30, 0, 3000, 30)) < 1e-4, "beam pattern: 0 dB where it points");
+    check(BeamPattern::gainDb(3, 0, 0, 2000, 90) > -2 && BeamPattern::gainDb(3, 0, 0, 2000, -90) < -7, "directional: mic 1 in front");
+    check(BeamPattern::gainDb(3, 0, 1, 2000, -90) > -2 && BeamPattern::gainDb(3, 0, 1, 2000, 90) < -7, "directional: mic 2 in front");
+
+    board->setMode(before[0]); board->setAngle(before[1]); board->setFront(before[2]);
+    board->setTrim(before[3]); board->setGain(before[4]);
+    QTest::qWait(500);
+    check(warnings == 0, "no QML warnings");
+    std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
+    return failures != 0;
+}

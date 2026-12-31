@@ -1,0 +1,113 @@
+// The board's settings and status, over its USB control channel (firmware/src/usb_control.h).
+// A worker thread talks to the board, so that the window never waits for USB.
+#pragma once
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+#include <array>
+#include <atomic>
+#include <map>
+#include <mutex>
+#include <thread>
+
+class Board : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+
+    // Settings: see firmware/src/settings.h
+    Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY settingsChanged)
+    Q_PROPERTY(int angle READ angle WRITE setAngle NOTIFY settingsChanged)
+    Q_PROPERTY(int front READ front WRITE setFront NOTIFY settingsChanged)
+    Q_PROPERTY(int trim READ trim WRITE setTrim NOTIFY settingsChanged) // 0.1 dB
+    Q_PROPERTY(int gain READ gain WRITE setGain NOTIFY settingsChanged)
+    Q_PROPERTY(int mute READ mute WRITE setMute NOTIFY settingsChanged)
+    Q_PROPERTY(int monitor READ monitor WRITE setMonitor NOTIFY settingsChanged)
+    Q_PROPERTY(int test READ test WRITE setTest NOTIFY settingsChanged)
+
+    // Status, about 20 times per second. Levels in dBFS (RMS), loads in percent.
+    Q_PROPERTY(double mic1Db READ mic1Db NOTIFY statusChanged)
+    Q_PROPERTY(double mic2Db READ mic2Db NOTIFY statusChanged)
+    Q_PROPERTY(double outDb READ outDb NOTIFY statusChanged)
+    Q_PROPERTY(double limiterDb READ limiterDb NOTIFY statusChanged)
+    Q_PROPERTY(double cpuLoad READ cpuLoad NOTIFY statusChanged)
+    Q_PROPERTY(double dspLoad READ dspLoad NOTIFY statusChanged)
+    Q_PROPERTY(int problems READ problems NOTIFY statusChanged) // lost blocks and packets
+
+    // Matching the microphones: 0 to 1 while measuring, otherwise -1
+    Q_PROPERTY(double matchProgress READ matchProgress NOTIFY matchProgressChanged)
+
+public:
+    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, SettingCount };
+    enum ModeValue { Mic1, Mic2, Beam, Directional };
+    Q_ENUM(ModeValue)
+    enum TestValue { TestOff, TestCounter, TestTone };
+    Q_ENUM(TestValue)
+
+    explicit Board(QObject *parent = nullptr);
+    ~Board() override;
+
+    bool connected() const { return m_connected; }
+    int mode() const { return m_settings[Mode]; }
+    int angle() const { return m_settings[Angle]; }
+    int front() const { return m_settings[Front]; }
+    int trim() const { return m_settings[Trim]; }
+    int gain() const { return m_settings[Gain]; }
+    int mute() const { return m_settings[Mute]; }
+    int monitor() const { return m_settings[Monitor]; }
+    int test() const { return m_settings[Test]; }
+    void setMode(int v) { set(Mode, v); }
+    void setAngle(int v) { set(Angle, v); }
+    void setFront(int v) { set(Front, v); }
+    void setTrim(int v) { set(Trim, v); }
+    void setGain(int v) { set(Gain, v); }
+    void setMute(int v) { set(Mute, v); }
+    void setMonitor(int v) { set(Monitor, v); }
+    void setTest(int v) { set(Test, v); }
+
+    double mic1Db() const { return m_status.mic1; }
+    double mic2Db() const { return m_status.mic2; }
+    double outDb() const { return m_status.out; }
+    double limiterDb() const { return m_status.limiter; }
+    double cpuLoad() const { return m_status.cpu; }
+    double dspLoad() const { return m_status.dsp; }
+    int problems() const { return m_status.problems; }
+    double matchProgress() const { return m_matchProgress; }
+
+    // Makes both microphones equally loud, from 3 s of sound that reaches both alike.
+    Q_INVOKABLE void matchMicrophones();
+
+signals:
+    void connectedChanged();
+    void settingsChanged();
+    void statusChanged();
+    void matchProgressChanged();
+    void matchFinished(double correctionDb);
+
+private:
+    using Values = std::array<int, SettingCount>;
+    struct Status
+    {
+        double mic1 = -130, mic2 = -130, out = -130, limiter = 0, dsp = 0, cpu = 0;
+        int problems = 0;
+    };
+
+    void set(Setting id, int value);
+    void run(); // worker thread
+    void applySettings(const Values &values, unsigned writesSeen);
+    void applyStatus(const Status &status);
+
+    bool m_connected = false;
+    Values m_settings{};
+    Status m_status;
+    double m_matchProgress = -1;
+    int m_matchCount = 0;
+    double m_matchSum = 0;
+
+    std::mutex m_mutex; // protects the two below
+    std::map<int, int> m_toWrite;
+    unsigned m_writes = 0; // counts changes made here, to ignore older values from the board
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};

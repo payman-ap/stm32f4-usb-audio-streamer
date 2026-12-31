@@ -4,3 +4,4 @@ backup/
 # Test recordings
 *.wav
 __pycache__/
+dist/
