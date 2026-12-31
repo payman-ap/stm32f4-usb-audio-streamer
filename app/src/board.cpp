@@ -112,6 +112,11 @@ void Board::set(Setting id, int value)
     emit settingsChanged();
 }
 
+void Board::setEqBand(int band, int gainDb)
+{
+    if (band >= 0 && band < int(EQ_BANDS)) set(static_cast<Setting>(Eq + band), gainDb);
+}
+
 void Board::playSound(int number)
 {
     std::lock_guard lock(m_mutex);

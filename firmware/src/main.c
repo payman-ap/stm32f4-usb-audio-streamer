@@ -73,6 +73,7 @@ static void apply_settings(void)
   c.trim_db = settings[SET_TRIM] * 0.1f;
   c.noise_db = settings[SET_NOISE];
   c.voice = (voice_effect_t)settings[SET_VOICE];
+  for (unsigned i = 0; i < EQ_BANDS; i++) c.eq_db[i] = settings[SET_EQ_ON] ? settings[SET_EQ + i] : 0;
   c.gain_db = settings[SET_GAIN];
   c.mute = settings[SET_MUTE] != 0;
   if (!first && memcmp(&c, &used, sizeof(c)) == 0) return;

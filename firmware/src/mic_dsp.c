@@ -22,6 +22,7 @@ typedef struct
   float trim;
   float noise_floor; /* 1 = noise reduction off */
   voice_effect_t voice;
+  float eq[EQ_BANDS]; /* targets of the equaliser */
   float gain;
 } filters_t;
 
@@ -62,6 +63,7 @@ static void prepare(filters_t *f, const mic_config_t *c)
   f->trim = db_to_gain(c->trim_db);
   f->noise_floor = c->noise_db > 0.0f ? db_to_gain(-c->noise_db) : 1.0f;
   f->voice = c->voice;
+  for (unsigned i = 0; i < EQ_BANDS; i++) f->eq[i] = equaliser_target(c->eq_db[i]);
   f->mode = c->mode;
   f->angle = c->angle_deg;
   f->front_mic_2 = c->front_mic_2;
@@ -108,6 +110,7 @@ void mic_dsp_init(void)
   limiter = 1.0f;
   noise_reduction_init();
   voice_fx_init();
+  equaliser_init();
   active = 0;
   pending = halfway = false;
   prepare(&sets[0], &start);
@@ -145,6 +148,45 @@ static void highpass(float *x, float *state)
 /* Adds the filtered signal to y. Four outputs at a time, so that each sample is loaded
  * from memory only once per four multiplications. Products and sums are separate steps on
  * purpose: on the Cortex-M4 that is faster than its multiply-and-add instruction. */
+#if defined(__ARM_ARCH_7EM__)
+/* The same as the C version below, to the last bit, but a fifth faster: it loads four values
+ * per instruction. s0-s3: sums, s4-s10: samples, s11-s14: coefficients, s16-s19: products. */
+static void fir_add(const float *x, const float *h, float *y)
+{
+#define STEP(c, xa, xb, xc, xd)                                                        \
+  "vmul.f32 s16, " c ", " xa "\n vmul.f32 s17, " c ", " xb "\n"                         \
+  "vmul.f32 s18, " c ", " xc "\n vmul.f32 s19, " c ", " xd "\n"                         \
+  "vadd.f32 s0, s0, s16\n vadd.f32 s1, s1, s17\n vadd.f32 s2, s2, s18\n vadd.f32 s3, s3, s19\n"
+
+  for (unsigned n = 0; n < DSP_BLOCK; n += 4U) {
+    const float *p = x + n, *c = h;
+    float *out = y + n;
+    unsigned left = BEAM_TAPS / 4U;
+    __asm__ volatile(
+      "vmov s0, %[zero]\n vmov.f32 s1, s0\n vmov.f32 s2, s0\n vmov.f32 s3, s0\n"
+      "vldmia %[p]!, {s4-s6}\n"
+      ".p2align 3\n"
+      "1:\n"
+      "vldmia %[p]!, {s7-s10}\n"
+      "vldmia %[c]!, {s11-s14}\n"
+      STEP("s11", "s4", "s5", "s6", "s7")
+      STEP("s12", "s5", "s6", "s7", "s8")
+      STEP("s13", "s6", "s7", "s8", "s9")
+      STEP("s14", "s7", "s8", "s9", "s10")
+      "vmov.f32 s4, s8\n vmov.f32 s5, s9\n vmov.f32 s6, s10\n"
+      "subs %[left], #1\n"
+      "bne 1b\n"
+      "vldmia %[out], {s4-s7}\n"
+      "vadd.f32 s4, s4, s0\n vadd.f32 s5, s5, s1\n vadd.f32 s6, s6, s2\n vadd.f32 s7, s7, s3\n"
+      "vstmia %[out], {s4-s7}\n"
+      : [p] "+r"(p), [c] "+r"(c), [left] "+r"(left)
+      : [out] "r"(out), [zero] "r"(0)
+      : "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s16", "s17",
+        "s18", "s19", "cc", "memory");
+  }
+#undef STEP
+}
+#else
 static void fir_add(const float *x, const float *h, float *y)
 {
 #define STEP(k, xa, xb, xc, xd)                                   \
@@ -171,6 +213,7 @@ static void fir_add(const float *x, const float *h, float *y)
   }
 #undef STEP
 }
+#endif
 
 static bool same_filters(const filters_t *a, const filters_t *b)
 {
@@ -239,6 +282,7 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, const float *extra, mic_l
 
   noise_reduction_run(out, next->noise_floor, next->voice == VOICE_ROBOT);
   voice_fx_run(out, next->voice);
+  equaliser_run(out, next->eq);
 
   float gain_change = next->gain - now->gain;
   float g = limiter;

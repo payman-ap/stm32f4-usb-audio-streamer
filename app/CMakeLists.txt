@@ -7,7 +7,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
 set(QML_FILES
-  qml/Main.qml qml/HomePage.qml qml/MicPage.qml qml/BeamPage.qml qml/SettingsPage.qml qml/SoundPage.qml qml/FunPage.qml
+  qml/Main.qml qml/HomePage.qml qml/MicPage.qml qml/BeamPage.qml qml/SettingsPage.qml qml/SoundPage.qml qml/FunPage.qml qml/EqualiserPage.qml
   qml/Card.qml qml/Chip.qml qml/ModeChips.qml qml/LabeledSlider.qml qml/LevelMeter.qml
   qml/NavButton.qml qml/Toggle.qml qml/SoundButton.qml qml/Theme.qml qml/Voices.qml)
 foreach(f ${QML_FILES})
@@ -24,12 +24,13 @@ qt_add_qml_module(streamer
     src/audioengine.cpp src/audioengine.h
     src/beampattern.cpp src/beampattern.h
     src/board.cpp src/board.h
+    src/eqcurve.cpp src/eqcurve.h
     src/endpoint.cpp src/endpoint.h
     src/miccapture.cpp src/miccapture.h
     src/signalview.cpp src/signalview.h
     src/speaker.cpp src/speaker.h
     src/spscring.h)
-target_include_directories(streamer PUBLIC src PRIVATE ../firmware/src) # beam_table.h, settings.h
+target_include_directories(streamer PUBLIC src ../firmware/src) # beam_table.h, equaliser.h
 target_compile_definitions(streamer PUBLIC NOMINMAX UNICODE _UNICODE)
 target_compile_options(streamer PRIVATE /W4 /wd4702) # 4702: from Qt headers
 target_link_libraries(streamer PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia

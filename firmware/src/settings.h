@@ -4,6 +4,8 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
+#include "equaliser.h"
+
 #include <stdint.h>
 
 typedef enum
@@ -20,7 +22,9 @@ typedef enum
   SET_NOISE,   /* noise reduction in dB, 0 = off */
   SET_VOICE,   /* voice_effect_t */
   SET_SOUNDS,  /* level of the soundboard, 0 to 100 % */
-  SET_COUNT
+  SET_EQ_ON,   /* equaliser of the microphone, 0 or 1 */
+  SET_EQ,      /* the first of its EQ_BANDS bands, in dB */
+  SET_COUNT = SET_EQ + EQ_BANDS
 } setting_t;
 
 extern volatile int16_t settings[SET_COUNT];

@@ -2,11 +2,15 @@
 #include "../src/mic_dsp.c"
 #include "../src/soundboard.h"
 
+static float eq_db[EQ_BANDS]; /* for host_configure */
+__declspec(dllexport) void host_set_eq(const float *db) { memcpy(eq_db, db, sizeof(eq_db)); }
+
 __declspec(dllexport) void host_init(void) { mic_dsp_init(); }
 
 __declspec(dllexport) int host_configure(int mode, float angle, int front2, float trim, float gain, int mute, float noise, int voice)
 {
   mic_config_t c = {(mic_mode_t)mode, angle, front2 != 0, trim, noise, (voice_effect_t)voice, gain, mute != 0};
+  memcpy(c.eq_db, eq_db, sizeof(eq_db));
   return mic_dsp_configure(&c);
 }
 
@@ -34,3 +38,11 @@ __declspec(dllexport) int host_sound_playing(float *progress) { return soundboar
 __declspec(dllexport) int host_sound_run(float *y, int samples) { return soundboard_run(y, (uint32_t)samples); }
 __declspec(dllexport) int host_sound_count(void) { return (int)sound_count; }
 __declspec(dllexport) const sound_t *host_sound_info(int sound) { return &sounds[sound]; }
+
+__declspec(dllexport) void host_eq_init(void) { equaliser_init(); }
+__declspec(dllexport) void host_eq_run(float *x, const float *db)
+{
+  float targets[EQ_BANDS];
+  for (unsigned i = 0; i < EQ_BANDS; i++) targets[i] = equaliser_target(db[i]);
+  equaliser_run(x, targets);
+}

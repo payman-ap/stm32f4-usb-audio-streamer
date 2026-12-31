@@ -12,6 +12,8 @@
   noise    noise reduction, 0 (off) to 30 dB
   voice    normal, deep, high, robot, radio, cave or anonymous
   sounds   level of the soundboard, 0 to 100 %
+  eq       equaliser, 0 or 1; its bands are eq63 eq125 eq250 eq500 eq1k eq2k eq4k eq8k eq16k,
+           each -12 to 12 dB
   play     starts a sound, by its number from 0; -1 stops
   mute     0 or 1
   monitor  0 to 100 %: hear the microphone on the sound output (loudspeakers can howl!)
@@ -26,7 +28,8 @@ import sys
 import time
 from ctypes import wintypes as W
 
-NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise", "voice", "sounds"]
+NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise", "voice", "sounds", "eq",
+         "eq63", "eq125", "eq250", "eq500", "eq1k", "eq2k", "eq4k", "eq8k", "eq16k"]
 CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"],
            "voice": ["normal", "anonymous", "deep", "high", "robot", "radio", "cave"]}
 SCALE = {"trim": 10}

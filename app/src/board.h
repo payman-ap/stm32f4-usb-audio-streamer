@@ -1,6 +1,8 @@
 // The board's settings and status, over its USB control channel (firmware/src/usb_control.h).
 // A worker thread talks to the board, so that the window never waits for USB.
 #pragma once
+#include "equaliser.h" // from the firmware
+#include <QList>
 #include <QObject>
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
@@ -30,6 +32,9 @@ class Board : public QObject
     Q_PROPERTY(int soundLevel READ soundLevel WRITE setSoundLevel NOTIFY settingsChanged) // percent
     Q_PROPERTY(int test READ test WRITE setTest NOTIFY settingsChanged)
 
+    Q_PROPERTY(int eqOn READ eqOn WRITE setEqOn NOTIFY settingsChanged)
+    Q_PROPERTY(QList<int> eq READ eq NOTIFY settingsChanged) // dB per band
+
     // Status, about 20 times per second. Levels in dBFS (RMS), loads in percent.
     Q_PROPERTY(double mic1Db READ mic1Db NOTIFY statusChanged)
     Q_PROPERTY(double mic2Db READ mic2Db NOTIFY statusChanged)
@@ -51,7 +56,8 @@ class Board : public QObject
     Q_PROPERTY(double matchProgress READ matchProgress NOTIFY matchProgressChanged)
 
 public:
-    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, Voice, SoundLevel, SettingCount };
+    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, Voice, SoundLevel, EqOn, Eq,
+                   SettingCount = Eq + EQ_BANDS };
     enum ModeValue { Mic1, Mic2, Beam, Directional };
     Q_ENUM(ModeValue)
     enum TestValue { TestOff, TestCounter, TestTone };
@@ -82,6 +88,10 @@ public:
     void setVoice(int v) { set(Voice, v); }
     int soundLevel() const { return m_settings[SoundLevel]; }
     void setSoundLevel(int v) { set(SoundLevel, v); }
+    int eqOn() const { return m_settings[EqOn]; }
+    void setEqOn(int v) { set(EqOn, v); }
+    QList<int> eq() const { return {m_settings.begin() + Eq, m_settings.end()}; }
+    Q_INVOKABLE void setEqBand(int band, int gainDb);
     void setTest(int v) { set(Test, v); }
 
     double mic1Db() const { return m_status.mic1; }

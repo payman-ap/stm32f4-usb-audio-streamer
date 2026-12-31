@@ -7,7 +7,8 @@
  *   3. one FIR filter per microphone; their sum is the selected mode
  *   4. noise reduction (noise_reduction.c), if it is on
  *   5. voice effect (voice_fx.c), if one is chosen
- *   6. gain, mute, other sound, and a peak limiter at -1 dBFS
+ *   6. equaliser (equaliser.c)
+ *   7. gain, mute, other sound, and a peak limiter at -1 dBFS
  *
  * The modes only differ in the filter coefficients, so all delay the sound by BEAM_DELAY
  * samples (0.67 ms); the noise reduction adds NOISE_DELAY. Changes fade over one block,
@@ -15,6 +16,7 @@
 #ifndef MIC_DSP_H
 #define MIC_DSP_H
 
+#include "equaliser.h"
 #include "voice_fx.h"
 
 #include <stdbool.h>
@@ -41,6 +43,7 @@ typedef struct
   voice_effect_t voice;
   float gain_db;    /* output */
   bool mute;
+  float eq_db[EQ_BANDS]; /* equaliser */
 } mic_config_t;
 
 /* Mean power (not dB) of the last block, and the gain of the limiter (1 = not active) */

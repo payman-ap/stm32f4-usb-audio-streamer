@@ -28,6 +28,7 @@ ApplicationWindow {
                 model: [{name: qsTr("Home"), glyph: "\uE80F"}, {name: qsTr("Fun"), glyph: "\uE76E"},
                         {name: qsTr("Sound"), glyph: "\uE767"},
                         {name: qsTr("Mic"), glyph: "\uE720"},
+                        {name: qsTr("Equaliser"), glyph: "\uE9E9"},
                         {name: qsTr("Beam"), glyph: "\uE704"}, {name: qsTr("Settings"), glyph: "\uE713"}]
                 NavButton {
                     required property int index
@@ -63,7 +64,7 @@ ApplicationWindow {
             StackLayout {
                 currentIndex: window.page
                 Repeater {
-                    model: [home, fun, sound, mic, beam, settings]
+                    model: [home, fun, sound, mic, equaliser, beam, settings]
                     Flickable {
                         id: scroll
                         required property Component modelData
@@ -89,6 +90,7 @@ ApplicationWindow {
     Component { id: fun; FunPage {} }
     Component { id: sound; SoundPage {} }
     Component { id: mic; MicPage {} }
+    Component { id: equaliser; EqualiserPage {} }
     Component { id: beam; BeamPage {} }
     Component { id: settings; SettingsPage {} }
 }

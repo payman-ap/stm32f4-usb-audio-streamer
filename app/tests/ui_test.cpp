@@ -5,6 +5,7 @@
 //                          you must do within 20 s
 #include "audioengine.h"
 #include "beampattern.h"
+#include "eqcurve.h"
 #include "board.h"
 #include "speaker.h"
 
@@ -180,18 +181,42 @@ int main(int argc, char *argv[])
     picture("mic");
 
     click("nav4"); QTest::qWait(300);
+    const QList<int> eqBefore = board->eq();
+    const int eqOnBefore = board->eqOn();
+    board->setEqOn(1);
+    click("eqFlat"); QTest::qWait(200);
+    const auto clickEq = [&](const char *name, double fromTop) { // 0 = +12 dB, 1 = -12 dB
+        QQuickItem *item = findItem(window->contentItem(), name);
+        if (!item) { check(false, name); return; }
+        const QPointF p = item->mapToScene(QPointF(item->width() / 2, 10 + (item->height() - 20) * fromTop));
+        QTest::mouseClick(window, Qt::LeftButton, {}, p.toPoint());
+        QTest::qWait(100);
+    };
+    clickEq("eq0", 1); clickEq("eq1", 0.25); clickEq("eq4", 0.5); clickEq("eq6", 0.375); clickEq("eq8", 0);
+    check(stays([&] { return board->eq() == QList<int>{-12, 6, 0, 0, 0, 0, 3, 0, 12}; }, true), "equaliser sliders");
+    picture("equaliser");
+    click("eqToggle"); check(stays([&] { return board->eqOn(); }, 0), "equaliser off");
+    click("eqToggle"); check(stays([&] { return board->eqOn(); }, 1), "equaliser on");
+    click("eqFlat"); check(stays([&] { return board->eq() == QList<int>(9, 0); }, true), "equaliser: all to 0");
+    for (int i = 0; i < eqBefore.size(); ++i) board->setEqBand(i, eqBefore[i]);
+    board->setEqOn(eqOnBefore);
+
+    click("nav5"); QTest::qWait(300);
     picture("beam_directional");
     click("front1"); check(stays([&] { return board->front(); }, 1), "front: mic 2");
     click("mode2"); check(stays([&] { return board->mode(); }, 2), "mode: beam");
     board->setAngle(45);
     check(stays([&] { return board->angle(); }, 45), "angle 45");
     picture("beam");
-    click("nav5"); picture("settings");
+    click("nav6"); picture("settings");
     window->resize(860, 600); click("nav0"); picture("home_small");
 
     // Independent hand calculations
     check(std::abs(BeamPattern::gainDb(2, 0, 0, 5000, 90)
                    - 20 * std::log10(std::cos(3.14159265358979 * 5000 * 0.02 / 343))) < 0.02, "beam pattern: side at 5 kHz");
+    // Reference: Audio EQ Cookbook bell in Python, at 1500 Hz
+    check(std::abs(EqCurve::gainDb({0, 0, 0, 0, 12, 0, 0, 0, 0}, 1000) - 12) < 1e-6, "equaliser curve: 12 dB at the centre");
+    check(std::abs(EqCurve::gainDb({0, 0, 0, 0, 12, -6, 0, 0, 0}, 1500) - 1.609900) < 1e-4, "equaliser curve: between two bands");
     check(std::abs(BeamPattern::gainDb(2, 30, 0, 3000, 30)) < 1e-4, "beam pattern: 0 dB where it points");
     check(BeamPattern::gainDb(3, 0, 0, 2000, 90) > -2 && BeamPattern::gainDb(3, 0, 0, 2000, -90) < -7, "directional: mic 1 in front");
     check(BeamPattern::gainDb(3, 0, 1, 2000, -90) > -2 && BeamPattern::gainDb(3, 0, 1, 2000, 90) < -7, "directional: mic 2 in front");
