@@ -47,6 +47,18 @@ ColumnLayout {
             LevelMeter { label: qsTr("Mic 2"); db: Board.mic2Db }
             LevelMeter { label: qsTr("Output"); db: Board.outDb }
             Toggle {
+                id: noiseToggle
+                property int strength: 15 // the last one used, to switch back to
+                objectName: "noiseToggle"
+                text: Board.noise > 0 ? qsTr("Noise reduction (%1 dB)").arg(Board.noise) : qsTr("Noise reduction")
+                checked: Board.noise > 0
+                onToggled: { Board.noise = checked ? strength : 0; checked = Qt.binding(() => Board.noise > 0) }
+                Connections {
+                    target: Board
+                    function onSettingsChanged() { if (Board.noise > 0) noiseToggle.strength = Board.noise }
+                }
+            }
+            Toggle {
                 objectName: "muteToggle"
                 text: qsTr("Mute")
                 checked: Board.mute === 1

@@ -12,7 +12,7 @@ import design_beam as db
 FS, BLOCK, TAPS, DELAY = 48000, 128, db.TAPS, db.DELAY
 MIC1, MIC2, BEAM, DIRECTIONAL = range(4)
 dll = C.CDLL(sys.argv[1])
-dll.host_configure.argtypes = [C.c_int, C.c_float, C.c_int, C.c_float, C.c_float, C.c_int]
+dll.host_configure.argtypes = [C.c_int, C.c_float, C.c_int, C.c_float, C.c_float, C.c_int, C.c_float]
 SOS = signal.butter(2, 80, "high", fs=FS, output="sos")
 failures = 0
 
@@ -24,8 +24,8 @@ def check(name, value, limit):
     print(f"{'ok  ' if ok else 'FAIL'} {name}: {value:.3g} (limit {limit:g})")
 
 
-def configure(mode, angle=0.0, front2=0, trim=0.0, gain=0.0, mute=0):
-    assert dll.host_configure(mode, angle, front2, trim, gain, mute)
+def configure(mode, angle=0.0, front2=0, trim=0.0, gain=0.0, mute=0, noise=0.0):
+    assert dll.host_configure(mode, angle, front2, trim, gain, mute, noise)
 
 
 def run(x):

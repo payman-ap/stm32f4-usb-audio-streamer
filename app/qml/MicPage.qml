@@ -36,6 +36,20 @@ ColumnLayout {
     }
 
     Card {
+        title: qsTr("Noise reduction")
+        note: qsTr("Lowers steady noise, such as fans and hiss. Higher values are quieter, but can make the voice sound less natural. 10 to 20 dB suits most rooms. Adds 11 ms of delay.")
+        enabled: Board.connected
+        LabeledSlider {
+            objectName: "noiseSlider"
+            label: qsTr("Lower the noise by up to")
+            from: 0; to: 30
+            value: Board.noise
+            valueText: Board.noise === 0 ? qsTr("Off") : Board.noise + " dB"
+            onMoved: v => Board.noise = v
+        }
+    }
+
+    Card {
         title: qsTr("Match the microphones")
         note: qsTr("Beam and Directional need both microphones equally loud. Play steady noise, such as a fan, from a few meters away, then press the button and stay quiet for 3 seconds.")
         enabled: Board.connected

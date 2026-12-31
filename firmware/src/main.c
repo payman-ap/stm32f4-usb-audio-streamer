@@ -70,6 +70,7 @@ static void apply_settings(void)
   c.angle_deg = settings[SET_ANGLE];
   c.front_mic_2 = settings[SET_FRONT] != 0;
   c.trim_db = settings[SET_TRIM] * 0.1f;
+  c.noise_db = settings[SET_NOISE];
   c.gain_db = settings[SET_GAIN];
   c.mute = settings[SET_MUTE] != 0;
   if (!first && memcmp(&c, &used, sizeof(c)) == 0) return;

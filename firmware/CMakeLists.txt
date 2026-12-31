@@ -28,16 +28,32 @@ add_library(cube OBJECT
   ${DEV}/Source/Templates/system_stm32f4xx.c
   ${DEV}/Source/Templates/gcc/startup_stm32f411xe.s)
 
-add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/settings.c
-  src/test_tone.c src/usb_control.c src/usb_audio.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
+# FFT from ARM's CMSIS-DSP, with only the tables for 512 points
+set(DSP ${CUBE_F4}/Drivers/CMSIS/DSP)
+add_library(dsp OBJECT
+  ${DSP}/Source/TransformFunctions/arm_rfft_fast_f32.c
+  ${DSP}/Source/TransformFunctions/arm_rfft_fast_init_f32.c
+  ${DSP}/Source/TransformFunctions/arm_cfft_f32.c
+  ${DSP}/Source/TransformFunctions/arm_cfft_init_f32.c
+  ${DSP}/Source/TransformFunctions/arm_cfft_radix8_f32.c
+  ${DSP}/Source/TransformFunctions/arm_bitreversal2.S
+  ${DSP}/Source/CommonTables/arm_common_tables.c
+  ${DSP}/Source/CommonTables/arm_const_structs.c)
+target_compile_definitions(dsp PRIVATE ARM_DSP_CONFIG_TABLES ARM_FFT_ALLOW_TABLES
+  ARM_TABLE_TWIDDLECOEF_F32_256 ARM_TABLE_BITREVIDX_FLT_256 ARM_TABLE_TWIDDLECOEF_RFFT_F32_512)
+target_compile_options(dsp PRIVATE -O3 -ffp-contract=off)
+
+add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/noise_reduction.c src/settings.c
+  src/test_tone.c src/usb_control.c src/usb_audio.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>
+  $<TARGET_OBJECTS:dsp>)
 target_compile_options(audio_streamer PRIVATE -Wall -Wextra)
 
-set_source_files_properties(src/mic_dsp.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
+set_source_files_properties(src/mic_dsp.c src/noise_reduction.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
 
-foreach(t cube audio_streamer)
+foreach(t cube dsp audio_streamer)
   target_include_directories(${t} PRIVATE src)
   target_include_directories(${t} SYSTEM PRIVATE ${HAL}/Inc ${DEV}/Include
-    ${CUBE_F4}/Drivers/CMSIS/Include ${USBD}/Core/Inc)
+    ${CUBE_F4}/Drivers/CMSIS/Include ${DSP}/Include ${DSP}/PrivateInclude ${USBD}/Core/Inc)
   target_compile_definitions(${t} PRIVATE STM32F411xE USE_HAL_DRIVER HSE_VALUE=25000000U)
   target_compile_options(${t} PRIVATE -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
     -O2 -g3 -ffunction-sections -fdata-sections)

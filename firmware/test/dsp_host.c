@@ -3,11 +3,14 @@
 
 __declspec(dllexport) void host_init(void) { mic_dsp_init(); }
 
-__declspec(dllexport) int host_configure(int mode, float angle, int front2, float trim, float gain, int mute)
+__declspec(dllexport) int host_configure(int mode, float angle, int front2, float trim, float gain, int mute, float noise)
 {
-  mic_config_t c = {(mic_mode_t)mode, angle, front2 != 0, trim, gain, mute != 0};
+  mic_config_t c = {(mic_mode_t)mode, angle, front2 != 0, trim, noise, gain, mute != 0};
   return mic_dsp_configure(&c);
 }
+
+__declspec(dllexport) void host_noise_init(void) { noise_reduction_init(); }
+__declspec(dllexport) void host_noise_run(float *x, float floor) { noise_reduction_run(x, floor); }
 
 __declspec(dllexport) void host_run(float *mic1, float *mic2, float *out, float *levels)
 {

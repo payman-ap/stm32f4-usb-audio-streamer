@@ -5,10 +5,12 @@
  *   1. 80 Hz high-pass on each microphone (2nd-order Butterworth)
  *   2. gain correction for mic 2, so that both are equally sensitive
  *   3. one FIR filter per microphone; their sum is the selected mode
- *   4. gain, mute, and a peak limiter at -1 dBFS
+ *   4. noise reduction (noise_reduction.c), if it is on
+ *   5. gain, mute, and a peak limiter at -1 dBFS
  *
  * The modes only differ in the filter coefficients, so all delay the sound by BEAM_DELAY
- * samples (0.67 ms). Changes fade over one block, which takes longer to compute. */
+ * samples (0.67 ms); the noise reduction adds NOISE_DELAY. Changes fade over one block,
+ * which takes longer to compute. */
 #ifndef MIC_DSP_H
 #define MIC_DSP_H
 
@@ -32,6 +34,7 @@ typedef struct
   float angle_deg;  /* beam: 0 = straight ahead, 90 = from the side of mic 1, -90 = mic 2 */
   bool front_mic_2; /* directional: mic 2 points at the speaker instead of mic 1 */
   float trim_db;    /* added to mic 2 */
+  float noise_db;   /* how far noise may be lowered; 0 = noise reduction off */
   float gain_db;    /* output */
   bool mute;
 } mic_config_t;

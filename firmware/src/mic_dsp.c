@@ -1,5 +1,6 @@
 #include "mic_dsp.h"
 #include "beam_table.h"
+#include "noise_reduction.h"
 
 #include <math.h>
 #include <string.h>
@@ -12,8 +13,10 @@
 typedef struct
 {
   float fir[2][BEAM_TAPS]; /* reversed: [0] belongs to the oldest sample */
+  float only_delay[2]; /* not 0: the filter is just a delay of BEAM_DELAY, times this */
   bool use[2]; /* false: all zero */
   float trim;
+  float noise_floor; /* 1 = noise reduction off */
   float gain;
 } filters_t;
 
@@ -51,6 +54,7 @@ static void prepare(filters_t *f, const mic_config_t *c)
 {
   memset(f, 0, sizeof(*f));
   f->trim = db_to_gain(c->trim_db);
+  f->noise_floor = c->noise_db > 0.0f ? db_to_gain(-c->noise_db) : 1.0f;
   f->gain = c->mute ? 0.0f : db_to_gain(c->gain_db);
 
   f->use[0] = c->mode != MIC_MODE_2;
@@ -58,10 +62,14 @@ static void prepare(filters_t *f, const mic_config_t *c)
 
   switch (c->mode) {
     case MIC_MODE_2:
-      delay_filter(f->fir[1], 0.0f, 1.0f);
+      f->only_delay[1] = 1.0f;
       break;
     case MIC_MODE_BEAM: {
       /* Sound from the side of mic 1 reaches it first: delay mic 1 until mic 2 has it */
+      if (c->angle_deg == 0.0f) {
+        f->only_delay[0] = f->only_delay[1] = 0.5f;
+        break;
+      }
       float half = 0.5f * MIC_SPACING_M / SPEED_OF_SOUND * DSP_FS_HZ * sinf(c->angle_deg * PI_F / 180.0f);
       delay_filter(f->fir[0], half, 0.5f);
       delay_filter(f->fir[1], -half, 0.5f);
@@ -75,7 +83,7 @@ static void prepare(filters_t *f, const mic_config_t *c)
       break;
     case MIC_MODE_1:
     default:
-      delay_filter(f->fir[0], 0.0f, 1.0f);
+      f->only_delay[0] = 1.0f;
       break;
   }
 }
@@ -86,6 +94,7 @@ void mic_dsp_init(void)
   memset(history, 0, sizeof(history));
   memset(highpass_state, 0, sizeof(highpass_state));
   limiter = 1.0f;
+  noise_reduction_init();
   active = 0;
   pending = false;
   prepare(&sets[0], &start);
@@ -154,7 +163,13 @@ static void filter_and_sum(const filters_t *f, float *y)
 {
   for (unsigned n = 0; n < DSP_BLOCK; n++) y[n] = 0.0f;
   for (unsigned m = 0; m < 2U; m++) {
-    if (f->use[m]) fir_add(history[m], f->fir[m], y);
+    const float scale = f->only_delay[m];
+    if (scale != 0.0f) {
+      const float *x = &history[m][HISTORY - BEAM_DELAY];
+      for (unsigned n = 0; n < DSP_BLOCK; n++) y[n] += scale * x[n];
+    } else if (f->use[m]) {
+      fir_add(history[m], f->fir[m], y);
+    }
   }
 }
 
@@ -169,7 +184,8 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
 {
   float *mics[2] = {mic1, mic2};
   const filters_t *now = &sets[active];
-  const filters_t *next = pending ? &sets[1U - active] : now;
+  /* A change takes longer to compute, so it waits for a block with time to spare */
+  const filters_t *next = pending && !noise_reduction_busy_next() ? &sets[1U - active] : now;
 
   for (unsigned m = 0; m < 2U; m++) {
     highpass(mics[m], highpass_state[m]);
@@ -190,6 +206,8 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
     filter_and_sum(next, other);
     for (unsigned n = 0; n < DSP_BLOCK; n++) out[n] += fade(n) * (other[n] - out[n]);
   }
+
+  noise_reduction_run(out, next->noise_floor);
 
   float gain_change = next->gain - now->gain;
   float g = limiter;

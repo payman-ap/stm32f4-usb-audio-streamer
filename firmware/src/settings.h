@@ -17,6 +17,7 @@ typedef enum
   SET_MONITOR, /* percent of the microphone sound that goes to the sound output */
   SET_TEST,    /* 0 off, 1 frame counter instead of sound, 2 beeps on the sound output,
                   3 or 4: left or right PC sound goes to the microphone channel */
+  SET_NOISE,   /* noise reduction in dB, 0 = off */
   SET_COUNT
 } setting_t;
 

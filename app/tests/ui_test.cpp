@@ -92,7 +92,7 @@ int main(int argc, char *argv[])
         std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
         return failures != 0;
     }
-    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain()};
+    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise()};
 
     QTest::qWait(500);
     check(board->mic1Db() > -110 && board->mic1Db() < 0 && board->cpuLoad() > 5, "status arrives");
@@ -107,6 +107,9 @@ int main(int argc, char *argv[])
     for (float v : audio->recent()) loudest = std::max(loudest, std::abs(v));
     check(loudest < 1e-6f, "muted output is silent");
     click("muteToggle"); check(stays([&] { return board->mute(); }, 0), "mute off");
+    board->setNoise(12); QTest::qWait(100);
+    click("noiseToggle"); check(stays([&] { return board->noise(); }, 0), "noise reduction off");
+    click("noiseToggle"); check(stays([&] { return board->noise(); }, 12), "noise reduction on, same strength as before");
     picture("home");
     click("waveformChip"); picture("waveform"); click("spectrumChip");
 
@@ -143,6 +146,8 @@ int main(int argc, char *argv[])
     click("nav2"); QTest::qWait(300);
     clickSlider("gainSlider", 0.5);
     check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
+    clickSlider("noiseSlider", 0.5);
+    check(stays([&] { return board->noise(); }, 15), "noise slider: middle = 15 dB");
     click("matchButton");
     check(board->matchProgress() >= 0, "matching runs");
     check(QTest::qWaitFor([&] { return board->matchProgress() < 0; }, 9000), "matching finishes");
@@ -168,6 +173,7 @@ int main(int argc, char *argv[])
 
     board->setMode(before[0]); board->setAngle(before[1]); board->setFront(before[2]);
     board->setTrim(before[3]); board->setGain(before[4]);
+    board->setNoise(before[5]);
     QTest::qWait(500);
     check(warnings == 0, "no QML warnings");
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
