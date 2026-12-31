@@ -26,7 +26,7 @@ add_library(cube OBJECT
   ${DEV}/Source/Templates/system_stm32f4xx.c
   ${DEV}/Source/Templates/gcc/startup_stm32f411xe.s)
 
-add_executable(audio_streamer src/main.c src/mic_input.c src/usb_mic.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
+add_executable(audio_streamer src/main.c src/mic_input.c src/audio_out.c src/usb_mic.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
 target_compile_options(audio_streamer PRIVATE -Wall -Wextra)
 
 foreach(t cube audio_streamer)
@@ -42,4 +42,5 @@ set(LD ${CMAKE_SOURCE_DIR}/STM32F411CE_FLASH.ld)
 target_link_options(audio_streamer PRIVATE -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
   --specs=nano.specs --specs=nosys.specs -T${LD} -Wl,--gc-sections -Wl,-Map=audio_streamer.map)
 set_target_properties(audio_streamer PROPERTIES SUFFIX .elf LINK_DEPENDS ${LD})
+target_link_libraries(audio_streamer PRIVATE m)
 add_custom_command(TARGET audio_streamer POST_BUILD COMMAND ${CMAKE_SIZE} $<TARGET_FILE:audio_streamer>)

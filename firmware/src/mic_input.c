@@ -1,10 +1,14 @@
 /* Wiring: PB13 = SCK, PB12 = WS, PB15 = SD (shared by both mics).
+ * The same port also plays sound: PB14 = data to the PCM5102 DAC, see audio_out.c.
  * L/R pin to GND = left channel, L/R pin to 3.3V = right channel. */
 #include "mic_input.h"
+#include "audio_out.h"
 #include "stm32f4xx_hal.h"
 
 static I2S_HandleTypeDef hi2s;
 static DMA_HandleTypeDef hdma;
+
+_Static_assert(MIC_RING_FRAMES == AUDIO_OUT_RING_FRAMES, "recording and playback must run in step");
 
 /* The hardware delivers each 32-bit slot as two 16-bit halves, high half first. */
 static volatile uint16_t ring[MIC_RING_FRAMES][MIC_CHANNELS][2];
@@ -25,10 +29,12 @@ int mic_start(void)
   hi2s.Init.AudioFreq = MIC_SAMPLE_RATE_HZ;
   hi2s.Init.CPOL = I2S_CPOL_LOW;
   hi2s.Init.ClockSource = I2S_CLOCK_PLL;
-  hi2s.Init.FullDuplexMode = I2S_FULLDUPLEXMODE_DISABLE;
+  hi2s.Init.FullDuplexMode = I2S_FULLDUPLEXMODE_ENABLE;
   if (HAL_I2S_Init(&hi2s) != HAL_OK) return -1;
 
-  if (HAL_I2S_Receive_DMA(&hi2s, (uint16_t *)ring, MIC_RING_FRAMES * MIC_CHANNELS) != HAL_OK) return -1;
+  if (hi2s.hdmarx == NULL || hi2s.hdmatx == NULL) return -1; /* setup below failed */
+  if (HAL_I2SEx_TransmitReceive_DMA(&hi2s, audio_out_buffer(), (uint16_t *)ring,
+                                    MIC_RING_FRAMES * MIC_CHANNELS) != HAL_OK) return -1;
   return 0;
 }
 
@@ -66,8 +72,9 @@ void HAL_I2S_MspInit(I2S_HandleTypeDef *h)
   hdma.Init.Mode = DMA_CIRCULAR;
   hdma.Init.Priority = DMA_PRIORITY_VERY_HIGH;
   hdma.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
-  HAL_DMA_Init(&hdma);
+  if (HAL_DMA_Init(&hdma) != HAL_OK) return;
   __HAL_LINKDMA(h, hdmarx, hdma);
+  if (audio_out_init(h) != 0) return;
   HAL_NVIC_SetPriority(DMA1_Stream3_IRQn, MIC_IRQ_PRIORITY, 0);
   HAL_NVIC_EnableIRQ(DMA1_Stream3_IRQn);
 }
@@ -98,7 +105,20 @@ void mic_copy(uint8_t *dst, uint32_t first_frame, uint32_t frames)
   }
 }
 
-/* Twice per ring buffer: keeps the frame count right while the PC is not recording. */
-void HAL_I2S_RxHalfCpltCallback(I2S_HandleTypeDef *h) { (void)h; mic_frames_captured(); }
-void HAL_I2S_RxCpltCallback(I2S_HandleTypeDef *h) { (void)h; mic_frames_captured(); }
+/* Twice per ring buffer: keeps the frame count right while the PC is not recording,
+ * and refills the half that has just been played. */
+void HAL_I2SEx_TxRxHalfCpltCallback(I2S_HandleTypeDef *h)
+{
+  (void)h;
+  mic_frames_captured();
+  audio_out_fill(0);
+}
+
+void HAL_I2SEx_TxRxCpltCallback(I2S_HandleTypeDef *h)
+{
+  (void)h;
+  mic_frames_captured();
+  audio_out_fill(1);
+}
+
 void DMA1_Stream3_IRQHandler(void) { HAL_DMA_IRQHandler(&hdma); }
