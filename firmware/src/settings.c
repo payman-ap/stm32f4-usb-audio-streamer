@@ -1,16 +1,14 @@
-/* Saved as a list of 64-byte records in the last flash sector (128 KB, 2048 records); the
- * last valid one counts. The sector is only erased at start-up, when it is full, because
- * erasing stops the processor. Writing one record takes well under a millisecond. */
+/* Kept in flash_log.c as one record with all values. */
 #include "settings.h"
+#include "flash_log.h"
+#include "presets.h"
 #include "voice_fx.h"
-#include "stm32f4xx_hal.h"
 #include <stdbool.h>
 #include <string.h>
 
-#define SECTOR_START  0x08060000U /* also left out of the program area in the linker script */
-#define SECTOR_BYTES  0x20000U
 #define MAGIC         0x5AE1U
 #define SAVE_AFTER_MS 2000U
+#define RESERVE       64U /* records that only presets may use */
 
 typedef struct
 {
@@ -19,11 +17,8 @@ typedef struct
   int16_t values[28];
   uint32_t sum;
 } record_t;
-_Static_assert(sizeof(record_t) == 64, "record size");
+_Static_assert(sizeof(record_t) == sizeof(flash_record_t), "record size");
 _Static_assert(SET_COUNT <= 28, "too many settings for one record");
-
-#define RECORDS (SECTOR_BYTES / sizeof(record_t))
-static const record_t *const stored = (const record_t *)SECTOR_START;
 
 static const struct
 {
@@ -46,23 +41,7 @@ static const struct
 };
 
 volatile int16_t settings[SET_COUNT];
-static uint32_t next_record;
 static record_t last;
-
-static uint32_t checksum(const record_t *r)
-{
-  uint32_t sum = 2166136261U; /* FNV-1a */
-  const uint8_t *p = (const uint8_t *)r;
-  for (uint32_t i = 0; i < offsetof(record_t, sum); i++) sum = (sum ^ p[i]) * 16777619U;
-  return sum;
-}
-
-static bool is_empty(const record_t *r)
-{
-  const uint32_t *p = (const uint32_t *)r;
-  for (uint32_t i = 0; i < sizeof(*r) / 4U; i++) if (p[i] != 0xFFFFFFFFU) return false;
-  return true;
-}
 
 static void make_record(record_t *r)
 {
@@ -70,7 +49,6 @@ static void make_record(record_t *r)
   r->magic = MAGIC;
   r->count = SET_COUNT;
   for (unsigned i = 0; i < SET_COUNT; i++) r->values[i] = info[i].saved ? settings[i] : info[i].start;
-  r->sum = checksum(r);
 }
 
 void settings_set(unsigned id, int value)
@@ -81,30 +59,33 @@ void settings_set(unsigned id, int value)
   settings[id] = (int16_t)value;
 }
 
+static void save(const record_t *r)
+{
+  flash_record_t raw;
+  memcpy(&raw, r, sizeof(raw));
+  flash_log_append(&raw);
+}
+
 void settings_load(void)
 {
   for (unsigned i = 0; i < SET_COUNT; i++) settings[i] = info[i].start;
+  presets_init();
 
-  for (next_record = 0; next_record < RECORDS && !is_empty(&stored[next_record]); next_record++) {
-    const record_t *r = &stored[next_record];
-    if (r->magic != MAGIC || r->sum != checksum(r)) continue;
-    for (unsigned i = 0; i < SET_COUNT && i < r->count; i++) if (info[i].saved) settings_set(i, r->values[i]);
+  const uint32_t records = flash_log_open();
+  for (uint32_t n = 0; n < records; n++) {
+    const flash_record_t *raw = flash_log_get(n);
+    if (raw == NULL) continue;
+    if (raw->magic == PRESET_MAGIC) presets_load(raw);
+    if (raw->magic != MAGIC) continue;
+    record_t r;
+    memcpy(&r, raw, sizeof(r));
+    for (unsigned i = 0; i < SET_COUNT && i < r.count; i++) if (info[i].saved) settings_set(i, r.values[i]);
   }
   make_record(&last);
 
-  if (next_record == RECORDS) {
-    FLASH_EraseInitTypeDef erase = {0};
-    uint32_t error;
-    erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-    erase.Sector = FLASH_SECTOR_7;
-    erase.NbSectors = 1;
-    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
-    HAL_FLASH_Unlock();
-    if (HAL_FLASHEx_Erase(&erase, &error) == HAL_OK) {
-      next_record = 0;
-      memset(&last, 0, sizeof(last)); /* makes settings_poll save again */
-    }
-    HAL_FLASH_Lock();
+  if (flash_log_free() <= RESERVE && flash_log_erase()) {
+    save(&last);
+    presets_store_all();
   }
 }
 
@@ -119,13 +100,7 @@ void settings_poll(uint32_t now_ms)
     seen = now;
     changed_ms = now_ms;
   }
-  if (memcmp(&now, &last, sizeof(now)) == 0 || now_ms - changed_ms < SAVE_AFTER_MS || next_record >= RECORDS) return;
-
-  HAL_FLASH_Unlock();
-  const uint32_t *words = (const uint32_t *)&now;
-  uint32_t address = (uint32_t)&stored[next_record];
-  for (uint32_t i = 0; i < sizeof(now) / 4U; i++) HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, address + 4U * i, words[i]);
-  HAL_FLASH_Lock();
-  next_record++; /* even if it failed: a bad record is skipped when loading */
+  if (memcmp(&now, &last, sizeof(now)) == 0 || now_ms - changed_ms < SAVE_AFTER_MS || flash_log_free() <= RESERVE) return;
+  save(&now);
   last = now;
 }

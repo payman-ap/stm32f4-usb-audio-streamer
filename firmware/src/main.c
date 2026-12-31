@@ -5,6 +5,7 @@
  * fast blink = waiting for USB, off = setup failed. */
 #include "audio_io.h"
 #include "mic_dsp.h"
+#include "presets.h"
 #include "settings.h"
 #include "soundboard.h"
 #include "stm32f4xx_hal.h"
@@ -159,6 +160,7 @@ int main(void)
     apply_settings();
     apply_volume();
     settings_poll(now_ms);
+    presets_poll();
     if (now_ms % 50U == 0U) {
       update_led(now_ms);
       uint32_t window = DWT->CYCCNT - window_start;

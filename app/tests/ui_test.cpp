@@ -94,6 +94,8 @@ int main(int argc, char *argv[])
         return failures != 0;
     }
     const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise(), board->voice(), board->soundLevel()};
+    const QList<int> eqAtStart = board->eq();
+    const int eqOnAtStart = board->eqOn();
 
     QTest::qWait(500);
     check(board->mic1Db() > -110 && board->mic1Db() < 0 && board->cpuLoad() > 5, "status arrives");
@@ -124,6 +126,54 @@ int main(int argc, char *argv[])
     click("listenToggle"); check(!audio->listening(), "listen live off");
     audio->setVolume(volume);
 
+    // Presets. The user's own ones stay as they are: only a free place is used.
+    click("nav1"); QTest::qWait(300);
+    check(board->presets().size() == 10, "presets arrive");
+    const auto preset = [&](int i) { return board->presets().value(i).toMap(); };
+    const int gainBefore = board->gain();
+    click("preset2", 0.3);
+    check(stays([&] { return board->voice() == 2 && board->noise() == 15 && board->soundLevel() == 85 && board->eq()[1] == 3; }, true), "preset Gaming");
+    check(board->gain() == gainBefore && board->mode() == 3, "it leaves mode and gain alone");
+    check(board->matchingPresets() == QList<int>{2}, "it is shown as in use");
+    int place = 4;
+    while (place < 10 && !preset(place)["name"].toString().isEmpty()) ++place;
+    if (place == 10) {
+        std::printf("      no free place: own presets not tested\n");
+    } else {
+        const QByteArray item = "preset" + QByteArray::number(place), update = item + "Update", remove = item + "Delete";
+        const auto type = [&](const QString &text) {
+            click("presetName");
+            QTest::qWait(100);
+            for (QChar c : text) QTest::keyClick(window, c.toLatin1());
+            QTest::qWait(100);
+        };
+        const auto name = [&] { return preset(place)["name"].toString(); };
+        const auto savedGain = [&] { return preset(place)["values"].toMap()["gain"].toInt(); };
+        board->setGain(7);
+        type("Meeting"); click("presetSave"); check(stays([&] { return name().isEmpty(); }, true), "own preset: a ready-made name is refused");
+        for (int i = 0; i < 7; ++i) QTest::keyClick(window, Qt::Key_Backspace);
+        type("  App test "); click("presetSave");
+        check(stays([&] { return name() == "App test" && savedGain() == 7; }, true), "own preset: saved");
+        board->setGain(9); board->setVoice(5); QTest::qWait(700);
+        picture("presets");
+        click(item, 0.2); check(stays([&] { return board->gain() == 7 && board->voice() == 2; }, true), "own preset: used");
+        board->setGain(9); QTest::qWait(700);
+        click(update); QTest::qWait(200); picture("presets_ask"); click(remove); // = No
+        check(stays([&] { return savedGain(); }, 7), "own preset: update, no");
+        click(update); QTest::qWait(200); click(update); // = Yes
+        check(stays([&] { return savedGain() == 9 && name() == "App test"; }, true), "own preset: update, yes");
+        board->setGain(11); QTest::qWait(100);
+        type("App test"); QTest::keyClick(window, Qt::Key_Return);
+        check(stays([&] { return savedGain(); }, 11), "own preset: the same name replaces");
+        board->setGain(12); QTest::qWait(700);
+        click(remove); QTest::qWait(200); click(update); // = Yes
+        check(stays([&] { return name().isEmpty(); }, true), "own preset: deleted");
+    }
+    click("preset0", 0.3); check(stays([&] { return board->voice() == 0 && board->noise() == 10; }, true), "preset Natural");
+    picture("presets_ready");
+    board->setGain(gainBefore);
+    click("nav0"); QTest::qWait(300);
+
     click("voiceButton"); QTest::qWait(300);
     for (int v : {2, 3, 4, 5, 6, 1, 0}) {
         click(QByteArray("voice") + QByteArray::number(v));
@@ -149,7 +199,7 @@ int main(int argc, char *argv[])
     check(QTest::qWaitFor([&] { return board->sound() == -1; }, 1000), "stop");
     board->setMute(0);
 
-    click("nav2"); QTest::qWait(300);
+    click("nav3"); QTest::qWait(300);
     check(speaker->available(), "speaker found");
     const double speakerVolume = speaker->volume();
     const bool speakerMuted = speaker->muted();
@@ -169,7 +219,7 @@ int main(int argc, char *argv[])
     click("toneButton"); check(stays([&] { return board->test(); }, 0), "test sound off");
     picture("sound");
 
-    click("nav3"); QTest::qWait(300);
+    click("nav4"); QTest::qWait(300);
     clickSlider("gainSlider", 0.5);
     check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
     clickSlider("noiseSlider", 0.5);
@@ -180,7 +230,7 @@ int main(int argc, char *argv[])
     std::printf("      correction found: %.1f dB\n", board->trim() / 10.0);
     picture("mic");
 
-    click("nav4"); QTest::qWait(300);
+    click("nav5"); QTest::qWait(300);
     const QList<int> eqBefore = board->eq();
     const int eqOnBefore = board->eqOn();
     board->setEqOn(1);
@@ -201,14 +251,14 @@ int main(int argc, char *argv[])
     for (int i = 0; i < eqBefore.size(); ++i) board->setEqBand(i, eqBefore[i]);
     board->setEqOn(eqOnBefore);
 
-    click("nav5"); QTest::qWait(300);
+    click("nav6"); QTest::qWait(300);
     picture("beam_directional");
     click("front1"); check(stays([&] { return board->front(); }, 1), "front: mic 2");
     click("mode2"); check(stays([&] { return board->mode(); }, 2), "mode: beam");
     board->setAngle(45);
     check(stays([&] { return board->angle(); }, 45), "angle 45");
     picture("beam");
-    click("nav6"); picture("settings");
+    click("nav7"); picture("settings");
     window->resize(860, 600); click("nav0"); picture("home_small");
 
     // Independent hand calculations
@@ -226,6 +276,8 @@ int main(int argc, char *argv[])
     board->setNoise(before[5]);
     board->setVoice(before[6]);
     board->setSoundLevel(before[7]);
+    for (int i = 0; i < eqAtStart.size(); ++i) board->setEqBand(i, eqAtStart[i]);
+    board->setEqOn(eqOnAtStart);
     QTest::qWait(500);
     check(warnings == 0, "no QML warnings");
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);

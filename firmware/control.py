@@ -2,6 +2,7 @@
 
   python control.py                         show settings and status
   python control.py mode=beam angle=30      change settings
+  python control.py --presets               show the presets
   python control.py --watch                 show the status until Ctrl+C
 
   mode     mic1, mic2, beam, directional
@@ -14,6 +15,9 @@
   sounds   level of the soundboard, 0 to 100 %
   eq       equaliser, 0 or 1; its bands are eq63 eq125 eq250 eq500 eq1k eq2k eq4k eq8k eq16k,
            each -12 to 12 dB
+  preset   switches to a preset, by its name or number from 0
+  save     saves the settings as an own preset with this name, or replaces that one
+  delete   deletes an own preset, by its name or number
   play     starts a sound, by its number from 0; -1 stops
   mute     0 or 1
   monitor  0 to 100 %: hear the microphone on the sound output (loudspeakers can howl!)
@@ -33,6 +37,7 @@ NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "n
 CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"],
            "voice": ["normal", "anonymous", "deep", "high", "robot", "radio", "cave"]}
 SCALE = {"trim": 10}
+PLAY, USE, SAVE, PRESETS, NAME_BYTES, KEEP = 255, 254, 253, 10, 28, -128
 DEVICE = "vid_0483&pid_5730"
 STATUS = "<BBhhhhHHHIIIBBhhhHIbB"
 STATUS_NAMES = ["report", "streaming", "mic1", "mic2", "out", "limiter", "dsp", "dsp_peak", "cpu",
@@ -121,6 +126,44 @@ class Board:
             out[name] = CHOICES[name][v] if name in CHOICES else v / SCALE[name] if name in SCALE else v
         return out
 
+    def preset(self, i):
+        """name ("" = free place), ready (part of the firmware) and values (without those that stay as they are)"""
+        raw = self._get(5 + i)
+        values = struct.unpack_from(f"<{raw[2]}b", raw, 3)
+        return {"name": raw[31:31 + NAME_BYTES].split(b"\0")[0].decode("utf-8", "ignore"), "ready": bool(raw[1]),
+                "values": {n: v for n, v in zip(NAMES, values) if v != KEEP}}
+
+    def presets(self):
+        return [self.preset(i) for i in range(PRESETS)]
+
+    def find_preset(self, which):
+        names = [p["name"] for p in self.presets()]
+        if which in names:
+            return names.index(which)
+        if which.isdigit() and int(which) < PRESETS and names[int(which)]:
+            return int(which)
+        raise ValueError(which)
+
+    def use_preset(self, i):
+        self.set_raw(USE, i)
+
+    def save_preset(self, i, name):
+        """An empty name deletes."""
+        text = name.encode()[:NAME_BYTES - 1].decode("utf-8", "ignore").encode()
+        buf = C.create_string_buffer(struct.pack("<BBh", 1, SAVE, i) + text.ljust(60, b"\0"), 64)
+        if not hid.HidD_SetFeature(self.handle, buf, 64):
+            raise OSError(C.get_last_error(), "Writing to the board failed")
+
+    def save_as(self, name):
+        presets = self.presets()
+        same = [i for i, p in enumerate(presets) if p["name"] == name]
+        free = [i for i, p in enumerate(presets) if not p["name"]]
+        if not name or (same and presets[same[0]]["ready"]):
+            raise SystemExit(f"'{name}' cannot be used as a name")
+        if not same and not free:
+            raise SystemExit("No free place: delete a preset first")
+        self.save_preset((same or free)[0], name)
+
     def status(self):
         s = dict(zip(STATUS_NAMES, struct.unpack_from(STATUS, self._get(3))))
         for k in ("mic1", "mic2", "out", "limiter", "volume", "play_left", "play_right"):
@@ -146,9 +189,25 @@ if __name__ == "__main__":
         for a in args:
             if a == "--watch":
                 continue
+            if a == "--presets":
+                for i, p in enumerate(board.presets()):
+                    print(f"{i}  {p['name'] or '(free)'}", *[f"{k}={v}" for k, v in p["values"].items() if p["name"]])
+                continue
             name, _, value = a.partition("=")
             try:
-                board.set(name, value)
+                if name == "play":
+                    board.set_raw(PLAY, int(value))
+                elif name == "preset":
+                    board.use_preset(board.find_preset(value))
+                elif name == "save":
+                    board.save_as(value)
+                elif name == "delete":
+                    i = board.find_preset(value)
+                    if board.preset(i)["ready"]:
+                        raise SystemExit("Ready-made presets cannot be deleted")
+                    board.save_preset(i, "")
+                else:
+                    board.set(name, value)
             except ValueError:
                 raise SystemExit(f"'{a}' is not a valid setting. See: python control.py --help")
         print("  ".join(f"{k}={v}" for k, v in board.settings().items()))

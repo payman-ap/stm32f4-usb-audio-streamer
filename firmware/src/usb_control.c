@@ -1,4 +1,5 @@
 #include "usb_control.h"
+#include "presets.h"
 #include "settings.h"
 #include "soundboard.h"
 #include "stm32f4xx_hal.h"
@@ -13,15 +14,18 @@
 #define DESC_HID         0x21U
 #define DESC_HID_REPORT  0x22U
 
+#define FEATURE(report) 0x85, report, 0x09, report, 0xB1, 0x02
+
 const uint8_t control_hid_desc[] = {
   0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01,          /* vendor page, collection */
   0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x3F, /* 63 bytes */
-  0x85, 0x01, 0x09, 0x01, 0xB1, 0x02,                /* feature reports 1 to 4 */
-  0x85, 0x02, 0x09, 0x02, 0xB1, 0x02,
-  0x85, 0x03, 0x09, 0x03, 0xB1, 0x02,
-  0x85, 0x04, 0x09, 0x04, 0xB1, 0x02,
+  FEATURE(1), FEATURE(2), FEATURE(3), FEATURE(4),
+  FEATURE(5), FEATURE(6), FEATURE(7), FEATURE(8), FEATURE(9), /* presets */
+  FEATURE(10), FEATURE(11), FEATURE(12), FEATURE(13), FEATURE(14),
   0xC0};
 _Static_assert(sizeof(control_hid_desc) == CONTROL_HID_DESC_BYTES, "Windows refuses a wrong length");
+_Static_assert(CONTROL_FIRST_PRESET + PRESETS - 1U == 14U, "one report per preset");
+_Static_assert(3U + sizeof(preset_t) <= REPORT_BYTES && 4U + 2U * SET_COUNT <= REPORT_BYTES, "report too long");
 
 __ALIGN_BEGIN static uint8_t reply[REPORT_BYTES] __ALIGN_END;
 __ALIGN_BEGIN static uint8_t received[REPORT_BYTES] __ALIGN_END;
@@ -71,6 +75,7 @@ bool control_setup(USBD_HandleTypeDef *pdev, USBD_SetupReqTypedef *req, const ui
           reply[3U + 2U * i] = (uint8_t)settings[i];
           reply[4U + 2U * i] = (uint8_t)((uint16_t)settings[i] >> 8);
         }
+        reply[3U + 2U * SET_COUNT] = presets_changes();
       } else if (low == 3U) {
         memcpy(reply, &status, sizeof(status));
       } else if (low == 4U) {
@@ -82,6 +87,11 @@ bool control_setup(USBD_HandleTypeDef *pdev, USBD_SetupReqTypedef *req, const ui
           used += bytes;
           reply[1]++;
         }
+      } else if (low >= CONTROL_FIRST_PRESET && low < CONTROL_FIRST_PRESET + PRESETS) {
+        const unsigned i = low - CONTROL_FIRST_PRESET;
+        reply[1] = i < PRESETS_READY;
+        reply[2] = SET_COUNT;
+        memcpy(&reply[3], presets_get(i), sizeof(preset_t));
       } else {
         return false;
       }
@@ -97,6 +107,8 @@ void control_data_received(void)
   if (receiving >= 4U && received[0] == 1U) {
     const int16_t value = (int16_t)(received[2] | (received[3] << 8));
     if (received[1] == CONTROL_PLAY) soundboard_play(value);
+    else if (received[1] == CONTROL_USE) presets_use((unsigned)value);
+    else if (received[1] == CONTROL_SAVE && receiving >= 4U + PRESET_NAME_BYTES) presets_save((unsigned)value, (const char *)&received[4]);
     else settings_set(received[1], value);
   }
   receiving = 0;

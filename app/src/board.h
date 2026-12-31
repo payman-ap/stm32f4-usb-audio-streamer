@@ -5,12 +5,14 @@
 #include <QList>
 #include <QObject>
 #include <QStringList>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 #include <array>
 #include <atomic>
 #include <map>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 class Board : public QObject
 {
@@ -51,6 +53,12 @@ class Board : public QObject
     Q_PROPERTY(QStringList sounds READ sounds NOTIFY soundsChanged) // names, from the board
     Q_PROPERTY(int sound READ sound NOTIFY statusChanged)           // playing now; -1: none
     Q_PROPERTY(double soundProgress READ soundProgress NOTIFY statusChanged) // 0 to 1
+
+    // Presets, from the board: {name, ready, values}. An empty name is a free place. `ready` ones
+    // are part of the firmware. values: those of voice, noise, sounds, mode, angle, gain, eqOn
+    // and eq that the preset sets.
+    Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
+    Q_PROPERTY(QList<int> matchingPresets READ matchingPresets NOTIFY matchingPresetsChanged) // the settings are like this now
 
     // Matching the microphones: 0 to 1 while measuring, otherwise -1
     Q_PROPERTY(double matchProgress READ matchProgress NOTIFY matchProgressChanged)
@@ -110,6 +118,11 @@ public:
     int sound() const { return m_status.sound; }
     double soundProgress() const { return m_status.soundProgress; }
     Q_INVOKABLE void playSound(int number); // from 0; -1 stops
+    QVariantList presets() const;
+    QList<int> matchingPresets() const { return m_matching; }
+    Q_INVOKABLE void usePreset(int number);
+    Q_INVOKABLE void savePreset(int number, const QString &name); // the current settings
+    Q_INVOKABLE void deletePreset(int number);
     double matchProgress() const { return m_matchProgress; }
 
     // Makes both microphones equally loud, from 3 s of sound that reaches both alike.
@@ -120,11 +133,20 @@ signals:
     void settingsChanged();
     void statusChanged();
     void soundsChanged();
+    void presetsChanged();
+    void matchingPresetsChanged();
     void matchProgressChanged();
     void matchFinished(double correctionDb);
 
 private:
     using Values = std::array<int, SettingCount>;
+    struct Preset
+    {
+        QString name;
+        bool ready = false;
+        Values values{}; // PresetKeep: stays as it is
+        bool operator==(const Preset &) const = default;
+    };
     struct Status
     {
         double mic1 = -130, mic2 = -130, out = -130, limiter = 0, dsp = 0, cpu = 0;
@@ -138,17 +160,23 @@ private:
     void run(); // worker thread
     void applySettings(const Values &values, unsigned writesSeen);
     void applyStatus(const Status &status);
+    void applyPresets(const std::vector<Preset> &presets);
+    void findMatching();
+    void command(int code, int number, const QByteArray &text = {});
 
     bool m_connected = false;
     Values m_settings{};
     Status m_status;
     QStringList m_sounds;
+    std::vector<Preset> m_presets;
+    QList<int> m_matching;
     double m_matchProgress = -1;
     int m_matchCount = 0;
     double m_matchSum = 0;
 
-    std::mutex m_mutex; // protects the two below
+    std::mutex m_mutex; // protects the three below
     std::map<int, int> m_toWrite;
+    std::vector<std::array<unsigned char, 64>> m_commands; // reports, sent after m_toWrite
     unsigned m_writes = 0; // counts changes made here, to ignore older values from the board
     std::atomic<bool> m_stop{false};
     std::thread m_thread;

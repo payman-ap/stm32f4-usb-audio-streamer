@@ -14,6 +14,12 @@ namespace {
 constexpr int ReportBytes = 64;
 constexpr int ProtocolVersion = 1;
 constexpr int PlayCommand = 255; // instead of a setting
+constexpr int UseCommand = 254;
+constexpr int SaveCommand = 253;
+constexpr int FirstPreset = 5; // report
+constexpr int PresetCount = 10;
+constexpr int PresetNameBytes = 28; // with the 0 at the end
+constexpr int PresetKeep = -128;
 constexpr int MatchReadings = 60; // 3 s
 using Report = std::array<unsigned char, ReportBytes>;
 
@@ -74,8 +80,9 @@ public:
         r[1] = static_cast<unsigned char>(setting);
         r[2] = static_cast<unsigned char>(value);
         r[3] = static_cast<unsigned char>(value >> 8);
-        return HidD_SetFeature(m_handle, r.data(), ReportBytes);
+        return write(r);
     }
+    bool write(Report r) { return HidD_SetFeature(m_handle, r.data(), ReportBytes); }
 
 private:
     HANDLE m_handle = INVALID_HANDLE_VALUE;
@@ -110,6 +117,7 @@ void Board::set(Setting id, int value)
         ++m_writes;
     }
     emit settingsChanged();
+    findMatching();
 }
 
 void Board::setEqBand(int band, int gainDb)
@@ -123,11 +131,72 @@ void Board::playSound(int number)
     m_toWrite[PlayCommand] = number;
 }
 
+void Board::command(int code, int number, const QByteArray &text)
+{
+    Report r{};
+    r[0] = 1;
+    r[1] = static_cast<unsigned char>(code);
+    r[2] = static_cast<unsigned char>(number);
+    std::memcpy(r.data() + 4, text.constData(), std::min<size_t>(text.size(), PresetNameBytes - 1));
+    std::lock_guard lock(m_mutex);
+    m_commands.push_back(r);
+    ++m_writes;
+}
+
+void Board::usePreset(int number) { command(UseCommand, number); }
+void Board::deletePreset(int number) { command(SaveCommand, number); }
+
+void Board::savePreset(int number, const QString &name)
+{
+    QString text = name.trimmed();
+    while (text.toUtf8().size() >= PresetNameBytes) text.chop(text.back().isLowSurrogate() ? 2 : 1);
+    if (!text.isEmpty()) command(SaveCommand, number, text.toUtf8()); // an empty name would delete
+}
+
+QVariantList Board::presets() const
+{
+    static constexpr std::pair<int, const char *> Names[] = {
+        {Mode, "mode"}, {Angle, "angle"}, {Gain, "gain"}, {Noise, "noise"}, {Voice, "voice"}, {SoundLevel, "sounds"}, {EqOn, "eqOn"}};
+    QVariantList list;
+    for (const Preset &p : m_presets) {
+        QVariantMap values;
+        for (const auto &[id, name] : Names) if (p.values[id] != PresetKeep) values[name] = p.values[id];
+        QVariantList eq;
+        for (int i = Eq; i < SettingCount; ++i) eq << (p.values[i] == PresetKeep ? 0 : p.values[i]);
+        values["eq"] = eq;
+        list << QVariantMap{{"name", p.name}, {"ready", p.ready}, {"values", values}};
+    }
+    return list;
+}
+
+void Board::applyPresets(const std::vector<Preset> &presets)
+{
+    if (presets == m_presets) return;
+    m_presets = presets;
+    emit presetsChanged();
+    findMatching();
+}
+
+void Board::findMatching()
+{
+    QList<int> matching;
+    for (int n = 0; n < int(m_presets.size()); ++n) {
+        const Preset &p = m_presets[n];
+        bool same = !p.name.isEmpty();
+        for (int i = 0; i < SettingCount; ++i) same = same && (p.values[i] == PresetKeep || p.values[i] == m_settings[i]);
+        if (same) matching << n;
+    }
+    if (matching == m_matching) return;
+    m_matching = matching;
+    emit matchingPresetsChanged();
+}
+
 void Board::run()
 {
     using namespace std::chrono;
     Link link;
     int turn = 0;
+    int presetChanges = -1; // the board's counter when the presets were read
     const auto setConnected = [this](bool on) {
         QMetaObject::invokeMethod(this, [this, on] {
             if (m_connected == on) return;
@@ -141,6 +210,7 @@ void Board::run()
         if (!link.isOpen()) {
             {
                 std::lock_guard lock(m_mutex);
+                m_commands.clear();
                 m_toWrite.clear(); // changes made while disconnected are not applied later
             }
             if (!link.open()) {
@@ -148,25 +218,46 @@ void Board::run()
                 continue;
             }
             turn = 0;
+            presetChanges = -1;
         }
 
         std::map<int, int> writes;
+        std::vector<Report> commands;
         unsigned writesSeen;
         {
             std::lock_guard lock(m_mutex);
             writes.swap(m_toWrite);
+            commands.swap(m_commands);
             writesSeen = m_writes;
         }
         bool ok = true;
         for (const auto &[id, value] : writes) ok = ok && link.write(id, value);
 
-        if (ok && turn % 10 == 0) { // other programs may change settings too
+        for (const Report &r : commands) ok = ok && link.write(r);
+
+        if (ok && (turn % 10 == 0 || !commands.empty())) { // other programs may change settings too
             const auto r = link.read(2);
             ok = r && (*r)[1] == ProtocolVersion;
             if (ok) {
                 Values values{};
                 for (int i = 0; i < SettingCount && i < (*r)[2]; ++i) values[i] = get<qint16>(*r, 3 + 2 * i);
                 QMetaObject::invokeMethod(this, [=, this] { applySettings(values, writesSeen); });
+                const int count = (*r)[2];
+                if (const int changes = (*r)[3 + 2 * count]; changes != presetChanges) {
+                    std::vector<Preset> presets;
+                    for (int n = 0; n < PresetCount; ++n) {
+                        const auto p = link.read(static_cast<unsigned char>(FirstPreset + n)); // older firmware does not have it
+                        if (!p) break;
+                        Preset preset;
+                        preset.ready = (*p)[1] != 0;
+                        for (int i = 0; i < SettingCount; ++i) preset.values[i] = i < (*p)[2] ? get<qint8>(*p, 3 + i) : PresetKeep;
+                        const char *name = reinterpret_cast<const char *>(p->data()) + 31;
+                        preset.name = QString::fromUtf8(name, qstrnlen(name, PresetNameBytes));
+                        presets.push_back(preset);
+                    }
+                    presetChanges = changes;
+                    QMetaObject::invokeMethod(this, [this, presets] { applyPresets(presets); });
+                }
                 if (turn == 0) {
                     QStringList sounds;
                     if (const auto names = link.read(4)) { // older firmware does not have it
@@ -229,6 +320,7 @@ void Board::applySettings(const Values &values, unsigned writesSeen)
     if (values == m_settings) return;
     m_settings = values;
     emit settingsChanged();
+    findMatching();
 }
 
 void Board::applyStatus(const Status &status)

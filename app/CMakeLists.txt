@@ -7,9 +7,9 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Multimedia Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
 set(QML_FILES
-  qml/Main.qml qml/HomePage.qml qml/MicPage.qml qml/BeamPage.qml qml/SettingsPage.qml qml/SoundPage.qml qml/FunPage.qml qml/EqualiserPage.qml
+  qml/Main.qml qml/HomePage.qml qml/MicPage.qml qml/BeamPage.qml qml/SettingsPage.qml qml/SoundPage.qml qml/FunPage.qml qml/EqualiserPage.qml qml/PresetsPage.qml
   qml/Card.qml qml/Chip.qml qml/ModeChips.qml qml/LabeledSlider.qml qml/LevelMeter.qml
-  qml/NavButton.qml qml/Toggle.qml qml/SoundButton.qml qml/Theme.qml qml/Voices.qml)
+  qml/NavButton.qml qml/Toggle.qml qml/SoundButton.qml qml/PresetButton.qml qml/Theme.qml qml/Voices.qml)
 foreach(f ${QML_FILES})
   get_filename_component(name ${f} NAME)
   set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${name})

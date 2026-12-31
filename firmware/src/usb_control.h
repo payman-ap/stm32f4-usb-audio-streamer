@@ -4,9 +4,15 @@
  * Every report has 64 bytes: the report number, then 63 bytes, little-endian.
  *   1, write: uint8 setting, int16 value (see settings.h)
  *             setting CONTROL_PLAY: starts sound `value` of the soundboard, or stops with -1
- *   2, read:  uint8 protocol version, uint8 number of settings, int16 values[]
+ *             setting CONTROL_USE: switches to preset `value`
+ *             setting CONTROL_SAVE: saves the settings as preset `value`; the 28 bytes after it
+ *             are the name. An empty name deletes the preset.
+ *   2, read:  uint8 protocol version, uint8 number of settings, int16 values[], then a
+ *             uint8 that counts up whenever a preset changes
  *   3, read:  status_report_t
- *   4, read:  uint8 number of sounds, then their names, each ending with a 0 */
+ *   4, read:  uint8 number of sounds, then their names, each ending with a 0
+ *   5 to 14, read: preset 0 to 9 (see presets.h): uint8 1 if ready-made, 0 if it is a place for
+ *             an own one, uint8 number of settings, int8 values[28], char name[28] */
 #ifndef USB_CONTROL_H
 #define USB_CONTROL_H
 
@@ -14,8 +20,11 @@
 #include <stdbool.h>
 
 #define CONTROL_PROTOCOL_VERSION 1U
-#define CONTROL_HID_DESC_BYTES   41U
+#define CONTROL_HID_DESC_BYTES   101U
 #define CONTROL_PLAY             255U
+#define CONTROL_USE              254U
+#define CONTROL_SAVE             253U
+#define CONTROL_FIRST_PRESET     5U /* report */
 
 typedef struct __attribute__((packed))
 {
