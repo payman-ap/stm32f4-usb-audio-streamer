@@ -12,7 +12,7 @@ import design_beam as db
 FS, BLOCK, TAPS, DELAY = 48000, 128, db.TAPS, db.DELAY
 MIC1, MIC2, BEAM, DIRECTIONAL = range(4)
 dll = C.CDLL(sys.argv[1])
-dll.host_configure.argtypes = [C.c_int, C.c_float, C.c_int, C.c_float, C.c_float, C.c_int, C.c_float]
+dll.host_configure.argtypes = [C.c_int, C.c_float, C.c_int, C.c_float, C.c_float, C.c_int, C.c_float, C.c_int]
 SOS = signal.butter(2, 80, "high", fs=FS, output="sos")
 failures = 0
 
@@ -24,8 +24,8 @@ def check(name, value, limit):
     print(f"{'ok  ' if ok else 'FAIL'} {name}: {value:.3g} (limit {limit:g})")
 
 
-def configure(mode, angle=0.0, front2=0, trim=0.0, gain=0.0, mute=0, noise=0.0):
-    assert dll.host_configure(mode, angle, front2, trim, gain, mute, noise)
+def configure(mode, angle=0.0, front2=0, trim=0.0, gain=0.0, mute=0, noise=0.0, voice=0):
+    assert dll.host_configure(mode, angle, front2, trim, gain, mute, noise, voice)
 
 
 def run(x):
@@ -125,6 +125,20 @@ for i, (mode, gain) in enumerate(((BEAM, 0), (DIRECTIONAL, 0), (MIC2, 6), (MIC1,
     configure(mode, gain=gain)
 y = np.concatenate(parts)
 check("click when switching (1 = none)", np.abs(np.diff(y[BLOCK * 5:], 2)).max() / steady, 3.0)
+
+# From one slow filter to another, in two steps: also without a click, and ends exactly there
+x = plane_wave(300, 30, 40 * BLOCK)
+after = slice(20 * BLOCK, None)
+targets = [dict(mode=DIRECTIONAL), dict(mode=BEAM, angle=40), dict(mode=BEAM, angle=-60), dict(mode=DIRECTIONAL, front2=1)]
+for old, new in zip(targets, targets[1:] + targets[:1]):
+    start(**new)
+    ref = run(x)[0]
+    start(**old)
+    before = run(x[:, :10 * BLOCK])[0]
+    configure(**new)
+    y = np.concatenate([before, run(x[:, 10 * BLOCK:])[0]])
+    check(f"{old} to {new}: difference afterwards", np.abs(y[after] - ref[after]).max(), 1e-6)
+    check("  click (1 = none)", np.abs(np.diff(y[BLOCK * 5:], 2)).max() / np.abs(np.diff(tone[0], 2)).max(), 3.0)
 
 print("FAILED" if failures else "ALL PASSED")
 sys.exit(bool(failures))

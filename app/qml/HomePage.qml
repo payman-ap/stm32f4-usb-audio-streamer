@@ -46,6 +46,21 @@ ColumnLayout {
             LevelMeter { label: qsTr("Mic 1"); db: Board.mic1Db }
             LevelMeter { label: qsTr("Mic 2"); db: Board.mic2Db }
             LevelMeter { label: qsTr("Output"); db: Board.outDb }
+            RowLayout {
+                spacing: 8
+                Text { text: qsTr("Voice"); color: Theme.dim; font.pixelSize: 13; Layout.rightMargin: 8 }
+                Repeater {
+                    model: [qsTr("Normal"), qsTr("Anonymous")]
+                    Chip {
+                        required property int index
+                        required property string modelData
+                        objectName: "voice" + index
+                        text: modelData
+                        selected: Board.connected && Board.voice === index
+                        onClicked: Board.voice = index
+                    }
+                }
+            }
             Toggle {
                 id: noiseToggle
                 property int strength: 15 // the last one used, to switch back to

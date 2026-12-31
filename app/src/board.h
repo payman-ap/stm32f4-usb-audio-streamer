@@ -25,6 +25,7 @@ class Board : public QObject
     Q_PROPERTY(int mute READ mute WRITE setMute NOTIFY settingsChanged)
     Q_PROPERTY(int monitor READ monitor WRITE setMonitor NOTIFY settingsChanged)
     Q_PROPERTY(int noise READ noise WRITE setNoise NOTIFY settingsChanged) // dB, 0 = off
+    Q_PROPERTY(int voice READ voice WRITE setVoice NOTIFY settingsChanged) // 0 = normal, 1 = anonymous
     Q_PROPERTY(int test READ test WRITE setTest NOTIFY settingsChanged)
 
     // Status, about 20 times per second. Levels in dBFS (RMS), loads in percent.
@@ -43,7 +44,7 @@ class Board : public QObject
     Q_PROPERTY(double matchProgress READ matchProgress NOTIFY matchProgressChanged)
 
 public:
-    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, SettingCount };
+    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, Voice, SettingCount };
     enum ModeValue { Mic1, Mic2, Beam, Directional };
     Q_ENUM(ModeValue)
     enum TestValue { TestOff, TestCounter, TestTone };
@@ -70,6 +71,8 @@ public:
     void setMonitor(int v) { set(Monitor, v); }
     int noise() const { return m_settings[Noise]; }
     void setNoise(int v) { set(Noise, v); }
+    int voice() const { return m_settings[Voice]; }
+    void setVoice(int v) { set(Voice, v); }
     void setTest(int v) { set(Test, v); }
 
     double mic1Db() const { return m_status.mic1; }

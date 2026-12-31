@@ -15,8 +15,13 @@ typedef struct
   float fir[2][BEAM_TAPS]; /* reversed: [0] belongs to the oldest sample */
   float only_delay[2]; /* not 0: the filter is just a delay of BEAM_DELAY, times this */
   bool use[2]; /* false: all zero */
+  bool slow;   /* needs a real filter for both microphones */
+  mic_mode_t mode; /* with angle and front: what the filters were made for */
+  float angle;
+  bool front_mic_2;
   float trim;
   float noise_floor; /* 1 = noise reduction off */
+  voice_effect_t voice;
   float gain;
 } filters_t;
 
@@ -24,6 +29,7 @@ typedef struct
 static filters_t sets[2];
 static volatile unsigned active;
 static volatile bool pending;
+static bool halfway; /* between two slow filters, the plain mean of both microphones is used */
 
 static float history[2][HISTORY + DSP_BLOCK];
 static float highpass_state[2][2];
@@ -55,6 +61,10 @@ static void prepare(filters_t *f, const mic_config_t *c)
   memset(f, 0, sizeof(*f));
   f->trim = db_to_gain(c->trim_db);
   f->noise_floor = c->noise_db > 0.0f ? db_to_gain(-c->noise_db) : 1.0f;
+  f->voice = c->voice;
+  f->mode = c->mode;
+  f->angle = c->angle_deg;
+  f->front_mic_2 = c->front_mic_2;
   f->gain = c->mute ? 0.0f : db_to_gain(c->gain_db);
 
   f->use[0] = c->mode != MIC_MODE_2;
@@ -73,6 +83,7 @@ static void prepare(filters_t *f, const mic_config_t *c)
       float half = 0.5f * MIC_SPACING_M / SPEED_OF_SOUND * DSP_FS_HZ * sinf(c->angle_deg * PI_F / 180.0f);
       delay_filter(f->fir[0], half, 0.5f);
       delay_filter(f->fir[1], -half, 0.5f);
+      f->slow = true;
       break;
     }
     case MIC_MODE_DIRECTIONAL:
@@ -80,6 +91,7 @@ static void prepare(filters_t *f, const mic_config_t *c)
         const float *table = directional_fir[c->front_mic_2 ? 1U - m : m];
         for (unsigned k = 0; k < BEAM_TAPS; k++) f->fir[m][BEAM_TAPS - 1U - k] = table[k];
       }
+      f->slow = true;
       break;
     case MIC_MODE_1:
     default:
@@ -95,8 +107,9 @@ void mic_dsp_init(void)
   memset(highpass_state, 0, sizeof(highpass_state));
   limiter = 1.0f;
   noise_reduction_init();
+  voice_fx_init();
   active = 0;
-  pending = false;
+  pending = halfway = false;
   prepare(&sets[0], &start);
 }
 
@@ -159,11 +172,17 @@ static void fir_add(const float *x, const float *h, float *y)
 #undef STEP
 }
 
-static void filter_and_sum(const filters_t *f, float *y)
+static bool same_filters(const filters_t *a, const filters_t *b)
+{
+  return a->mode == b->mode && a->angle == b->angle && a->front_mic_2 == b->front_mic_2;
+}
+
+/* mean: not the filters of f, but the plain mean of both microphones */
+static void filter_and_sum(const filters_t *f, bool mean, float *y)
 {
   for (unsigned n = 0; n < DSP_BLOCK; n++) y[n] = 0.0f;
   for (unsigned m = 0; m < 2U; m++) {
-    const float scale = f->only_delay[m];
+    const float scale = mean ? 0.5f : f->only_delay[m];
     if (scale != 0.0f) {
       const float *x = &history[m][HISTORY - BEAM_DELAY];
       for (unsigned n = 0; n < DSP_BLOCK; n++) y[n] += scale * x[n];
@@ -187,6 +206,17 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
   /* A change takes longer to compute, so it waits for a block with time to spare */
   const filters_t *next = pending && !noise_reduction_busy_next() ? &sets[1U - active] : now;
 
+  /* Two slow filters in one block would take too long. So such a change is made in two steps,
+   * with the mean of the microphones, which costs almost nothing, in between. */
+  const bool was_halfway = halfway;
+  const bool new_filters = next != now && !same_filters(next, now);
+  if (new_filters && now->slow && next->slow && !was_halfway) {
+    halfway = true;
+    next = now;
+  } else if (next != now) {
+    halfway = false;
+  }
+
   for (unsigned m = 0; m < 2U; m++) {
     highpass(mics[m], highpass_state[m]);
     if (m == 1U) {
@@ -200,14 +230,15 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
     for (unsigned n = 0; n < DSP_BLOCK; n++) h[n + HISTORY] = mics[m][n];
   }
 
-  filter_and_sum(now, out);
-  if (next != now) {
+  filter_and_sum(now, was_halfway, out);
+  if (new_filters) {
     float *other = mic1; /* no longer needed */
-    filter_and_sum(next, other);
+    filter_and_sum(next, halfway, other);
     for (unsigned n = 0; n < DSP_BLOCK; n++) out[n] += fade(n) * (other[n] - out[n]);
   }
 
   noise_reduction_run(out, next->noise_floor);
+  voice_fx_run(out, next->voice);
 
   float gain_change = next->gain - now->gain;
   float g = limiter;

@@ -10,6 +10,7 @@
   trim     correction for mic 2, -6.0 to 6.0 dB
   gain     0 to 40 dB
   noise    noise reduction, 0 (off) to 30 dB
+  voice    normal or anonymous
   mute     0 or 1
   monitor  0 to 100 %: hear the microphone on the sound output (loudspeakers can howl!)
   test     off, tone (beeps on the sound output), and for the test programs: counter,
@@ -23,8 +24,9 @@ import sys
 import time
 from ctypes import wintypes as W
 
-NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise"]
-CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"]}
+NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise", "voice"]
+CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"],
+           "voice": ["normal", "anonymous"]}
 SCALE = {"trim": 10}
 DEVICE = "vid_0483&pid_5730"
 STATUS = "<BBhhhhHHHIIIBBhhhHI"

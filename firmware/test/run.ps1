@@ -11,7 +11,7 @@ $fft = 'TransformFunctions\arm_rfft_fast_f32.c', 'TransformFunctions\arm_rfft_fa
   'CommonTables\arm_common_tables.c', 'CommonTables\arm_const_structs.c' | ForEach-Object { "`"$dsp\Source\$_`"" }
 Push-Location $out
 try {
-    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>nul && cl /nologo /O2 /W3 /MP4 /LD /I`"$dsp\Include`" /I`"$dsp\PrivateInclude`" `"$PSScriptRoot\dsp_host.c`" `"$PSScriptRoot\..\src\noise_reduction.c`" $fft /Fe:dsp_host.dll"
+    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>nul && cl /nologo /O2 /W3 /MP4 /LD /I`"$dsp\Include`" /I`"$dsp\PrivateInclude`" `"$PSScriptRoot\dsp_host.c`" `"$PSScriptRoot\..\src\noise_reduction.c`" `"$PSScriptRoot\..\src\voice_fx.c`" $fft /Fe:dsp_host.dll"
     if ($LASTEXITCODE) { throw 'Compiling failed' }
 } finally { Pop-Location }
 # Test sentences, spoken by Windows
@@ -24,7 +24,7 @@ if (-not (Test-Path $speech)) {
   $voice.Dispose()
 }
 $failed = 0
-foreach ($test in 'test_dsp.py', 'test_noise.py') {
+foreach ($test in 'test_dsp.py', 'test_noise.py', 'test_voice.py') {
   python "$PSScriptRoot\$test" (Resolve-Path "$out\dsp_host.dll")
   $failed += $LASTEXITCODE
 }

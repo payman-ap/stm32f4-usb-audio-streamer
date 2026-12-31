@@ -21,9 +21,11 @@ enum { MIC_IN = 1, MIC_TO_PC, PC_IN, SPEAKER_CONTROL, SPEAKER_OUT }; /* audio en
 #define MAX_PACKET_FRAMES  (FRAMES_PER_PACKET + 1U)
 #define MIC_PACKET_BYTES   (MAX_PACKET_FRAMES * AUDIO_BYTES_PER_FRAME)
 #define SPK_PACKET_BYTES   (MAX_PACKET_FRAMES * PLAY_BYTES_PER_FRAME)
-#define TARGET_FRAMES      256U  /* wanted delay between recording and sending: 5.3 ms.
-                                    One block to collect, less than one to process it. */
+/* Wanted delay between recording and sending: 7 ms. One block to collect, up to one to
+ * process it, one packet and the tolerance: 128 + 128 + 49 + 24 = 329 frames. */
+#define TARGET_FRAMES      336U
 #define TOLERANCE_FRAMES   24U
+_Static_assert(TARGET_FRAMES >= 2U * AUDIO_BLOCK_FRAMES + MAX_PACKET_FRAMES + TOLERANCE_FRAMES, "too little time to process");
 #define FEEDBACK_REFRESH   3U    /* the PC asks every 2^3 = 8 ms */
 
 /* Volume in 1/256 dB */

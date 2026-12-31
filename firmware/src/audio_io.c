@@ -148,8 +148,13 @@ static void read_play_block(float *left, float *right, uint32_t first)
       play_session_start = play_written; /* collect again */
     }
   }
-  if (!play_running && play_open && play_written - play_session_start >= PLAY_TARGET) {
-    play_read = play_written - PLAY_TARGET;
+  /* The processing time varies. What arrived during it counts as extra, so that a later,
+   * faster block still finds enough. */
+  __disable_irq();
+  const uint32_t wanted = PLAY_TARGET + audio_frames_captured() - (first + AUDIO_BLOCK_FRAMES);
+  __enable_irq();
+  if (!play_running && play_open && play_written - play_session_start >= wanted) {
+    play_read = play_written - wanted;
     play_offset = play_read - (first + AUDIO_BLOCK_FRAMES);
     play_running = true;
   }

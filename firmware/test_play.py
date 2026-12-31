@@ -117,7 +117,7 @@ if __name__ == "__main__":
     before = volume.get_db(), volume.get_mute()
     print(f"Windows volume of {volume.name}: {before[0]:.1f} dB, muted: {before[1]}, range {volume.range_db()}")
     with Board() as board:
-        drops = board.status()["play_dropouts"]
+        at_start = board.status()
         try:
             volume.set_mute(False)
             volume.set_db(0)
@@ -147,7 +147,7 @@ if __name__ == "__main__":
             volume.set_db(before[0])
             volume.set_mute(before[1])
         s = board.status()
-        lost = s["play_dropouts"] - drops
-        ok &= lost == 0
-        print(f"{'PASS' if lost == 0 else 'FAIL'}: {lost} dropouts, {s['usb_missed']} missed, {s['usb_resyncs']} resyncs, {s['late_blocks']} late")
+        lost, jumps = (s[k] - at_start[k] for k in ("play_dropouts", "usb_resyncs"))
+        ok &= lost == 0 and jumps == 0
+        print(f"{'PASS' if lost == 0 and jumps == 0 else 'FAIL'}: {lost} dropouts, {jumps} jumps in the recording, {s['usb_missed']} missed, {s['late_blocks']} late")
     sys.exit(not ok)

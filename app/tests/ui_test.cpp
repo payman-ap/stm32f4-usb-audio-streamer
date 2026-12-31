@@ -92,7 +92,7 @@ int main(int argc, char *argv[])
         std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
         return failures != 0;
     }
-    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise()};
+    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise(), board->voice()};
 
     QTest::qWait(500);
     check(board->mic1Db() > -110 && board->mic1Db() < 0 && board->cpuLoad() > 5, "status arrives");
@@ -107,6 +107,9 @@ int main(int argc, char *argv[])
     for (float v : audio->recent()) loudest = std::max(loudest, std::abs(v));
     check(loudest < 1e-6f, "muted output is silent");
     click("muteToggle"); check(stays([&] { return board->mute(); }, 0), "mute off");
+    click("voice1"); check(stays([&] { return board->voice(); }, 1), "voice: anonymous");
+    picture("home_anonymous");
+    click("voice0"); check(stays([&] { return board->voice(); }, 0), "voice: normal");
     board->setNoise(12); QTest::qWait(100);
     click("noiseToggle"); check(stays([&] { return board->noise(); }, 0), "noise reduction off");
     click("noiseToggle"); check(stays([&] { return board->noise(); }, 12), "noise reduction on, same strength as before");
@@ -174,6 +177,7 @@ int main(int argc, char *argv[])
     board->setMode(before[0]); board->setAngle(before[1]); board->setFront(before[2]);
     board->setTrim(before[3]); board->setGain(before[4]);
     board->setNoise(before[5]);
+    board->setVoice(before[6]);
     QTest::qWait(500);
     check(warnings == 0, "no QML warnings");
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
