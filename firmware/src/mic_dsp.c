@@ -199,7 +199,7 @@ static float mean_power(const float *x)
   return sum / (float)DSP_BLOCK;
 }
 
-void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
+void mic_dsp_run(float *mic1, float *mic2, float *out, const float *extra, mic_levels_t *levels)
 {
   float *mics[2] = {mic1, mic2};
   const filters_t *now = &sets[active];
@@ -237,7 +237,7 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
     for (unsigned n = 0; n < DSP_BLOCK; n++) out[n] += fade(n) * (other[n] - out[n]);
   }
 
-  noise_reduction_run(out, next->noise_floor);
+  noise_reduction_run(out, next->noise_floor, next->voice == VOICE_ROBOT);
   voice_fx_run(out, next->voice);
 
   float gain_change = next->gain - now->gain;
@@ -245,6 +245,7 @@ void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
   float sum = 0.0f;
   for (unsigned n = 0; n < DSP_BLOCK; n++) {
     float v = out[n] * (next != now ? now->gain + gain_change * fade(n) : now->gain);
+    if (extra != NULL) v += extra[n];
     g = 1.0f - RELEASE * (1.0f - g);
     float size = fabsf(v);
     if (size * g > LIMIT) g = LIMIT / size;

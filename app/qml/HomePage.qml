@@ -3,6 +3,8 @@ import QtQuick.Layouts
 import Streamer
 
 ColumnLayout {
+    id: page
+    signal voicesWanted()
     spacing: 16
 
     Card {
@@ -49,16 +51,11 @@ ColumnLayout {
             RowLayout {
                 spacing: 8
                 Text { text: qsTr("Voice"); color: Theme.dim; font.pixelSize: 13; Layout.rightMargin: 8 }
-                Repeater {
-                    model: [qsTr("Normal"), qsTr("Anonymous")]
-                    Chip {
-                        required property int index
-                        required property string modelData
-                        objectName: "voice" + index
-                        text: modelData
-                        selected: Board.connected && Board.voice === index
-                        onClicked: Board.voice = index
-                    }
+                Chip {
+                    objectName: "voiceButton"
+                    text: Voices.names[Board.voice] ?? ""
+                    selected: Board.connected && Board.voice !== 0
+                    onClicked: page.voicesWanted()
                 }
             }
             Toggle {

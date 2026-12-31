@@ -13,6 +13,7 @@
 namespace {
 constexpr int ReportBytes = 64;
 constexpr int ProtocolVersion = 1;
+constexpr int PlayCommand = 255; // instead of a setting
 constexpr int MatchReadings = 60; // 3 s
 using Report = std::array<unsigned char, ReportBytes>;
 
@@ -111,6 +112,12 @@ void Board::set(Setting id, int value)
     emit settingsChanged();
 }
 
+void Board::playSound(int number)
+{
+    std::lock_guard lock(m_mutex);
+    m_toWrite[PlayCommand] = number;
+}
+
 void Board::run()
 {
     using namespace std::chrono;
@@ -155,7 +162,24 @@ void Board::run()
                 Values values{};
                 for (int i = 0; i < SettingCount && i < (*r)[2]; ++i) values[i] = get<qint16>(*r, 3 + 2 * i);
                 QMetaObject::invokeMethod(this, [=, this] { applySettings(values, writesSeen); });
-                if (turn == 0) setConnected(true);
+                if (turn == 0) {
+                    QStringList sounds;
+                    if (const auto names = link.read(4)) { // older firmware does not have it
+                        const char *p = reinterpret_cast<const char *>(names->data()) + 2;
+                        const char *end = reinterpret_cast<const char *>(names->data()) + ReportBytes;
+                        for (int i = 0; i < (*names)[1] && p < end; ++i) {
+                            const qsizetype length = qstrnlen(p, end - p);
+                            sounds << QString::fromUtf8(p, length);
+                            p += length + 1;
+                        }
+                    }
+                    QMetaObject::invokeMethod(this, [this, sounds] {
+                        if (sounds == m_sounds) return;
+                        m_sounds = sounds;
+                        emit soundsChanged();
+                    });
+                    setConnected(true);
+                }
             }
         }
         if (ok) {
@@ -175,6 +199,8 @@ void Board::run()
                 s.speakerVolume = get<qint16>(*r, 30) / 100.0;
                 s.playLeft = get<qint16>(*r, 32) / 100.0;
                 s.playRight = get<qint16>(*r, 34) / 100.0;
+                s.sound = get<qint8>(*r, 42);
+                s.soundProgress = (*r)[43] / 100.0;
                 QMetaObject::invokeMethod(this, [=, this] { applyStatus(s); });
             }
         }

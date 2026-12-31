@@ -3,8 +3,10 @@
  *
  * Every report has 64 bytes: the report number, then 63 bytes, little-endian.
  *   1, write: uint8 setting, int16 value (see settings.h)
+ *             setting CONTROL_PLAY: starts sound `value` of the soundboard, or stops with -1
  *   2, read:  uint8 protocol version, uint8 number of settings, int16 values[]
- *   3, read:  status_report_t */
+ *   3, read:  status_report_t
+ *   4, read:  uint8 number of sounds, then their names, each ending with a 0 */
 #ifndef USB_CONTROL_H
 #define USB_CONTROL_H
 
@@ -12,7 +14,8 @@
 #include <stdbool.h>
 
 #define CONTROL_PROTOCOL_VERSION 1U
-#define CONTROL_HID_DESC_BYTES   35U
+#define CONTROL_HID_DESC_BYTES   41U
+#define CONTROL_PLAY             255U
 
 typedef struct __attribute__((packed))
 {
@@ -33,6 +36,8 @@ typedef struct __attribute__((packed))
   int16_t play_cdb[2];    /* PC sound, left and right, after the volume */
   uint16_t play_waiting;  /* frames in the buffer; the feedback holds it at PLAY_TARGET */
   uint32_t play_dropouts; /* gaps in the PC sound */
+  int8_t sound;           /* of the soundboard, that plays now; -1: none */
+  uint8_t sound_percent;  /* how much of it has been played */
 } status_report_t;
 
 extern const uint8_t control_hid_desc[CONTROL_HID_DESC_BYTES];

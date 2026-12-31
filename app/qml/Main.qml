@@ -25,7 +25,8 @@ ApplicationWindow {
             spacing: 6
             Text { text: "Audio Streamer"; color: Theme.text; font.pixelSize: 20; font.weight: Font.Bold; Layout.leftMargin: 10; Layout.topMargin: 8; Layout.bottomMargin: 18 }
             Repeater {
-                model: [{name: qsTr("Home"), glyph: "\uE80F"}, {name: qsTr("Sound"), glyph: "\uE767"},
+                model: [{name: qsTr("Home"), glyph: "\uE80F"}, {name: qsTr("Fun"), glyph: "\uE76E"},
+                        {name: qsTr("Sound"), glyph: "\uE767"},
                         {name: qsTr("Mic"), glyph: "\uE720"},
                         {name: qsTr("Beam"), glyph: "\uE704"}, {name: qsTr("Settings"), glyph: "\uE713"}]
                 NavButton {
@@ -62,7 +63,7 @@ ApplicationWindow {
             StackLayout {
                 currentIndex: window.page
                 Repeater {
-                    model: [home, sound, mic, beam, settings]
+                    model: [home, fun, sound, mic, beam, settings]
                     Flickable {
                         id: scroll
                         required property Component modelData
@@ -84,7 +85,8 @@ ApplicationWindow {
             }
         }
     }
-    Component { id: home; HomePage {} }
+    Component { id: home; HomePage { onVoicesWanted: window.page = 1 } }
+    Component { id: fun; FunPage {} }
     Component { id: sound; SoundPage {} }
     Component { id: mic; MicPage {} }
     Component { id: beam; BeamPage {} }

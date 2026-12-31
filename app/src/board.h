@@ -2,6 +2,7 @@
 // A worker thread talks to the board, so that the window never waits for USB.
 #pragma once
 #include <QObject>
+#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 #include <array>
 #include <atomic>
@@ -25,7 +26,8 @@ class Board : public QObject
     Q_PROPERTY(int mute READ mute WRITE setMute NOTIFY settingsChanged)
     Q_PROPERTY(int monitor READ monitor WRITE setMonitor NOTIFY settingsChanged)
     Q_PROPERTY(int noise READ noise WRITE setNoise NOTIFY settingsChanged) // dB, 0 = off
-    Q_PROPERTY(int voice READ voice WRITE setVoice NOTIFY settingsChanged) // 0 = normal, 1 = anonymous
+    Q_PROPERTY(int voice READ voice WRITE setVoice NOTIFY settingsChanged) // see qml/Voices.qml
+    Q_PROPERTY(int soundLevel READ soundLevel WRITE setSoundLevel NOTIFY settingsChanged) // percent
     Q_PROPERTY(int test READ test WRITE setTest NOTIFY settingsChanged)
 
     // Status, about 20 times per second. Levels in dBFS (RMS), loads in percent.
@@ -40,11 +42,16 @@ class Board : public QObject
     Q_PROPERTY(double playRightDb READ playRightDb NOTIFY statusChanged)
     Q_PROPERTY(int problems READ problems NOTIFY statusChanged) // lost blocks and packets
 
+    // Soundboard
+    Q_PROPERTY(QStringList sounds READ sounds NOTIFY soundsChanged) // names, from the board
+    Q_PROPERTY(int sound READ sound NOTIFY statusChanged)           // playing now; -1: none
+    Q_PROPERTY(double soundProgress READ soundProgress NOTIFY statusChanged) // 0 to 1
+
     // Matching the microphones: 0 to 1 while measuring, otherwise -1
     Q_PROPERTY(double matchProgress READ matchProgress NOTIFY matchProgressChanged)
 
 public:
-    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, Voice, SettingCount };
+    enum Setting { Mode, Angle, Front, Trim, Gain, Mute, Monitor, Test, Noise, Voice, SoundLevel, SettingCount };
     enum ModeValue { Mic1, Mic2, Beam, Directional };
     Q_ENUM(ModeValue)
     enum TestValue { TestOff, TestCounter, TestTone };
@@ -73,6 +80,8 @@ public:
     void setNoise(int v) { set(Noise, v); }
     int voice() const { return m_settings[Voice]; }
     void setVoice(int v) { set(Voice, v); }
+    int soundLevel() const { return m_settings[SoundLevel]; }
+    void setSoundLevel(int v) { set(SoundLevel, v); }
     void setTest(int v) { set(Test, v); }
 
     double mic1Db() const { return m_status.mic1; }
@@ -87,6 +96,10 @@ public:
     double speakerVolumeDb() const { return m_status.speakerVolume; } // as the board received it
     bool speakerMuted() const { return m_status.speakerMuted; }
     int problems() const { return m_status.problems; }
+    QStringList sounds() const { return m_sounds; }
+    int sound() const { return m_status.sound; }
+    double soundProgress() const { return m_status.soundProgress; }
+    Q_INVOKABLE void playSound(int number); // from 0; -1 stops
     double matchProgress() const { return m_matchProgress; }
 
     // Makes both microphones equally loud, from 3 s of sound that reaches both alike.
@@ -96,6 +109,7 @@ signals:
     void connectedChanged();
     void settingsChanged();
     void statusChanged();
+    void soundsChanged();
     void matchProgressChanged();
     void matchFinished(double correctionDb);
 
@@ -106,7 +120,8 @@ private:
         double mic1 = -130, mic2 = -130, out = -130, limiter = 0, dsp = 0, cpu = 0;
         double playLeft = -130, playRight = -130, speakerVolume = 0;
         bool playing = false, speakerMuted = false;
-        int problems = 0;
+        int problems = 0, sound = -1;
+        double soundProgress = 0;
     };
 
     void set(Setting id, int value);
@@ -117,6 +132,7 @@ private:
     bool m_connected = false;
     Values m_settings{};
     Status m_status;
+    QStringList m_sounds;
     double m_matchProgress = -1;
     int m_matchCount = 0;
     double m_matchSum = 0;

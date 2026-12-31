@@ -12,6 +12,7 @@
 /* Up to 8 kHz every bin (94 Hz) has its own gain, above it two bins share one */
 #define SINGLE_BINS   85U
 #define BANDS         (SINGLE_BINS + (N / 2U - 1U - SINGLE_BINS) / 2U)
+#define FIRST_BANDS   110U     /* done in the first of two calls; makes both equally long */
 #define START_HOPS    20U      /* taken as noise, to begin with */
 #define SETTLE_HOPS   3U       /* until the result can be heard */
 #define NOISE_RATE    0.04f    /* per hop: the noise estimate follows with 0.13 s */
@@ -40,6 +41,9 @@ static bool running;    /* the filter is working, though maybe not heard yet */
 static bool heard;
 static unsigned second; /* 1 in every second call, when a hop is complete */
 static uint32_t hops;
+
+/* The robot voice uses only every second hop; the others are left out */
+static enum { WHOLE, PULSE, NOTHING } frame;
 
 void noise_reduction_init(void)
 {
@@ -100,53 +104,79 @@ static float band_gain(unsigned b, float power)
   return gain;
 }
 
+/* Without phases, all frequencies meet in one pulse in the middle of the block */
+static void make_pulse(void)
+{
+  spectrum[0] = spectrum[1] = 0.0f;
+  for (unsigned k = 1; k < N / 2U; k++) {
+    float *s = &spectrum[2U * k];
+    const float size = sqrtf(s[0] * s[0] + s[1] * s[1]);
+    s[0] = k % 2U ? -size : size;
+    s[1] = 0.0f;
+  }
+}
+
+/* What the second half of a hop needs to know from the first */
+static struct
+{
+  float floor;
+  bool only_noise;
+} hop;
+
+/* Learns the noise in bands from .. to - 1 and applies the gains */
+static void process_bands(unsigned from, unsigned to)
+{
+  const float share = 1.0f / (float)hops; /* while learning */
+  float gain = 1.0f;
+  for (unsigned b = from; b < to; b++) {
+    const bool pair = b >= SINGLE_BINS;
+    float *s = &spectrum[pair ? 2U * (2U * b - SINGLE_BINS + 1U) : 2U * (b + 1U)];
+    float power = s[0] * s[0] + s[1] * s[1];
+    if (pair) power = 0.5f * (power + s[2] * s[2] + s[3] * s[3]);
+    if (hop.only_noise) {
+      noise[b] += (power - noise[b]) * share;
+      continue;
+    }
+    gain = larger(band_gain(b, power), hop.floor);
+    s[0] *= gain;
+    s[1] *= gain;
+    if (pair) {
+      s[2] *= gain;
+      s[3] *= gain;
+    }
+    /* [0] is 0 Hz. It must not be removed: with these short blocks it holds a part of
+     * everything up to 140 Hz, where the pitch of low voices is. */
+    if (b == 0U) spectrum[0] *= gain;
+  }
+  if (to == BANDS) spectrum[1] *= gain; /* 24 kHz */
+}
+
 /* The work for one hop is done in two calls, to spread the load. This is the first half. */
-static void analyse(float floor)
+static void analyse(float floor, bool robot)
 {
   for (unsigned n = 0; n < N; n++) work[n] = input[n] * window[n];
   for (unsigned n = 0; n < HOP; n++) input[n] = input[n + HOP];
   arm_rfft_fast_f32(&fft, work, spectrum, 0);
 
-  const bool only_noise = hops < START_HOPS;
+  hop.floor = floor;
+  hop.only_noise = hops < START_HOPS;
   if (hops < START_HOPS + SETTLE_HOPS) hops++;
-
-  unsigned k = 1;
-  float gain = 1.0f;
-  for (unsigned b = 0; b < BANDS; b++) {
-    float *s = &spectrum[2U * k];
-    if (b < SINGLE_BINS) {
-      const float power = s[0] * s[0] + s[1] * s[1];
-      if (only_noise) {
-        noise[b] += (power - noise[b]) / (float)hops;
-      } else {
-        gain = larger(band_gain(b, power), floor);
-        s[0] *= gain;
-        s[1] *= gain;
-        /* [0] is 0 Hz. It must not be removed: with these short blocks it holds a part of
-         * everything up to 140 Hz, where the pitch of low voices is. */
-        if (b == 0U) spectrum[0] *= gain;
-      }
-      k++;
-    } else {
-      const float power = 0.5f * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2] + s[3] * s[3]);
-      if (only_noise) {
-        noise[b] += (power - noise[b]) / (float)hops;
-      } else {
-        gain = larger(band_gain(b, power), floor);
-        s[0] *= gain;
-        s[1] *= gain;
-        s[2] *= gain;
-        s[3] *= gain;
-      }
-      k += 2U;
-    }
-  }
-  spectrum[1] *= gain; /* 24 kHz */
+  process_bands(0, FIRST_BANDS);
+  frame = !robot ? WHOLE : frame == PULSE ? NOTHING : PULSE;
 }
 
 /* The second half: back to samples */
 static void synthesize(void)
 {
+  if (hops > 0U) process_bands(FIRST_BANDS, BANDS);
+  if (frame == PULSE) make_pulse();
+  if (frame == NOTHING) {
+    for (unsigned n = 0; n < HOP; n++) {
+      ready[n] = tail[n];
+      tail[n] = 0.0f;
+    }
+    return;
+  }
   arm_rfft_fast_f32(&fft, spectrum, work, 1);
   for (unsigned n = 0; n < HOP; n++) {
     ready[n] = tail[n] + work[n] * window[n];
@@ -156,15 +186,15 @@ static void synthesize(void)
 
 bool noise_reduction_busy_next(void) { return running && second != 0U; }
 
-void noise_reduction_run(float *x, float floor)
+void noise_reduction_run(float *x, float floor, bool robot)
 {
-  const bool on = floor < 1.0f;
+  const bool on = floor < 1.0f || robot;
   if (on && !running) start();
   if (!running) return;
 
   float *in = &input[HOP + second * NOISE_BLOCK];
   for (unsigned n = 0; n < NOISE_BLOCK; n++) in[n] = x[n];
-  if (second) analyse(on ? floor : 1.0f);
+  if (second) analyse(on ? floor : 1.0f, robot);
   else synthesize();
   const float *out = &ready[second * NOISE_BLOCK];
   second ^= 1U;

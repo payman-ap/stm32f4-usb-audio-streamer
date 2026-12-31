@@ -6,6 +6,7 @@
 #include "audio_io.h"
 #include "mic_dsp.h"
 #include "settings.h"
+#include "soundboard.h"
 #include "stm32f4xx_hal.h"
 #include "usb_audio.h"
 #include "usb_control.h"
@@ -116,6 +117,9 @@ static void update_status(float cpu_load)
   s.play_cdb[1] = power_to_cdb(a.play_power[1]);
   s.play_waiting = (uint16_t)a.play_waiting;
   s.play_dropouts = a.play_dropouts;
+  float progress;
+  s.sound = (int8_t)soundboard_playing(&progress);
+  s.sound_percent = (uint8_t)(100.0f * progress);
   control_set_status(&s);
 }
 

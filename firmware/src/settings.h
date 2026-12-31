@@ -19,6 +19,7 @@ typedef enum
                   3 or 4: left or right PC sound goes to the microphone channel */
   SET_NOISE,   /* noise reduction in dB, 0 = off */
   SET_VOICE,   /* voice_effect_t */
+  SET_SOUNDS,  /* level of the soundboard, 0 to 100 % */
   SET_COUNT
 } setting_t;
 

@@ -43,12 +43,12 @@ target_compile_definitions(dsp PRIVATE ARM_DSP_CONFIG_TABLES ARM_FFT_ALLOW_TABLE
   ARM_TABLE_TWIDDLECOEF_F32_256 ARM_TABLE_BITREVIDX_FLT_256 ARM_TABLE_TWIDDLECOEF_RFFT_F32_512)
 target_compile_options(dsp PRIVATE -O3 -ffp-contract=off)
 
-add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/noise_reduction.c src/voice_fx.c src/settings.c
+add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/noise_reduction.c src/voice_fx.c src/soundboard.c src/sounds.c src/settings.c
   src/test_tone.c src/usb_control.c src/usb_audio.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>
   $<TARGET_OBJECTS:dsp>)
 target_compile_options(audio_streamer PRIVATE -Wall -Wextra)
 
-set_source_files_properties(src/mic_dsp.c src/noise_reduction.c src/voice_fx.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
+set_source_files_properties(src/mic_dsp.c src/noise_reduction.c src/voice_fx.c src/soundboard.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
 
 foreach(t cube dsp audio_streamer)
   target_include_directories(${t} PRIVATE src)

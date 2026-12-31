@@ -7,6 +7,7 @@
 #include "audio_io.h"
 #include "mic_dsp.h"
 #include "settings.h"
+#include "soundboard.h"
 #include "stm32f4xx_hal.h"
 #include "test_tone.h"
 #include <string.h>
@@ -55,6 +56,7 @@ static int32_t to_24_bit(float x)
 int audio_start(void)
 {
   mic_dsp_init();
+  soundboard_init();
   test_tone_init();
 
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk; /* cycle counter, to measure the load */
@@ -228,8 +230,17 @@ static void process(uint32_t block)
     mic2[i] = (float)(int32_t)(swap_halves(rx[half + i][1]) & 0xFFFFFF00U) * (1.0f / 2147483648.0f);
   }
 
+  static float sound[AUDIO_BLOCK_FRAMES], sound_gain;
+  const float new_gain = (float)settings[SET_SOUNDS] * 0.01f;
+  const bool sound_on = soundboard_run(sound, AUDIO_BLOCK_FRAMES);
+  if (sound_on) {
+    const float step = (new_gain - sound_gain) / (float)AUDIO_BLOCK_FRAMES;
+    for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) sound[i] *= sound_gain + step * (float)i;
+  }
+  sound_gain = new_gain;
+
   mic_levels_t levels;
-  mic_dsp_run(mic1, mic2, out, &levels);
+  mic_dsp_run(mic1, mic2, out, sound_on ? sound : NULL, &levels);
 
   read_play_block(play[0], play[1], first);
 
@@ -243,11 +254,15 @@ static void process(uint32_t block)
   if (test == TEST_TONE && !tone_on) test_tone_restart();
   tone_on = test == TEST_TONE;
   const float monitor = (float)settings[SET_MONITOR] * 0.01f;
-  if (loop || (monitor == 0.0f && !tone_on && !play_running)) { /* the loop test signals are noise */
+  if (loop || (monitor == 0.0f && !tone_on && !play_running && !sound_on)) { /* the loop test signals are noise */
     for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) tx[half + i][0] = tx[half + i][1] = 0;
   } else {
+    /* The soundboard follows the volume of the PC sound. The monitored microphone already
+     * contains it, so only the missing part is added. */
+    const float volume = play_gain;
+    const float missing = sound_on && volume > monitor ? volume - monitor : 0.0f;
     for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) {
-      float left = out[i] * monitor, right = left;
+      float left = out[i] * monitor + sound[i] * missing, right = left;
       if (tone_on) test_tone_next(&left, &right);
       left += play[0][i];
       right += play[1][i];

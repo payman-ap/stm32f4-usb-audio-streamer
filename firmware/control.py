@@ -10,7 +10,9 @@
   trim     correction for mic 2, -6.0 to 6.0 dB
   gain     0 to 40 dB
   noise    noise reduction, 0 (off) to 30 dB
-  voice    normal or anonymous
+  voice    normal, deep, high, robot, radio, cave or anonymous
+  sounds   level of the soundboard, 0 to 100 %
+  play     starts a sound, by its number from 0; -1 stops
   mute     0 or 1
   monitor  0 to 100 %: hear the microphone on the sound output (loudspeakers can howl!)
   test     off, tone (beeps on the sound output), and for the test programs: counter,
@@ -24,15 +26,15 @@ import sys
 import time
 from ctypes import wintypes as W
 
-NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise", "voice"]
+NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test", "noise", "voice", "sounds"]
 CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"],
-           "voice": ["normal", "anonymous"]}
+           "voice": ["normal", "anonymous", "deep", "high", "robot", "radio", "cave"]}
 SCALE = {"trim": 10}
 DEVICE = "vid_0483&pid_5730"
-STATUS = "<BBhhhhHHHIIIBBhhhHI"
+STATUS = "<BBhhhhHHHIIIBBhhhHIbB"
 STATUS_NAMES = ["report", "streaming", "mic1", "mic2", "out", "limiter", "dsp", "dsp_peak", "cpu",
                 "late_blocks", "usb_resyncs", "usb_missed", "playing", "muted", "volume",
-                "play_left", "play_right", "play_waiting", "play_dropouts"]
+                "play_left", "play_right", "play_waiting", "play_dropouts", "sound", "sound_percent"]
 
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
 setupapi = C.WinDLL("setupapi", use_last_error=True)

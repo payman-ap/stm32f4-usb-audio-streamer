@@ -28,14 +28,16 @@ def configure(mode, angle=0.0, front2=0, trim=0.0, gain=0.0, mute=0, noise=0.0, 
     assert dll.host_configure(mode, angle, front2, trim, gain, mute, noise, voice)
 
 
-def run(x):
+def run(x, extra=None):
     """x: (2, frames), frames a multiple of BLOCK. Returns output and levels per block."""
     ptr = C.POINTER(C.c_float)
     y, levels = [], []
     for i in range(0, x.shape[1], BLOCK):
         a, b = (np.ascontiguousarray(x[m, i:i + BLOCK], np.float32).copy() for m in (0, 1))
         out, lev = np.zeros(BLOCK, np.float32), np.zeros(4, np.float32)
-        dll.host_run(*(v.ctypes.data_as(ptr) for v in (a, b, out, lev)))
+        extra_block = None if extra is None else np.ascontiguousarray(extra[i:i + BLOCK], np.float32)
+        a, b, out_p, lev_p = (v.ctypes.data_as(ptr) for v in (a, b, out, lev))
+        dll.host_run(a, b, out_p, None if extra is None else extra_block.ctypes.data_as(ptr), lev_p)
         y.append(out)
         levels.append(lev)
     return np.concatenate(y), np.array(levels)
@@ -113,6 +115,10 @@ y, lev = run(noise)
 check("limiter peak", np.abs(y).max(), 0.8913)
 start(mode=MIC1, mute=1)
 check("mute", np.abs(run(noise)[0]).max(), 0.0)
+other = 0.3 * np.sin(np.arange(noise.shape[1]) / 7)
+check("muted: other sound is still heard, unchanged", np.abs(run(noise, other)[0] - other).max(), 1e-6)
+start(mode=MIC1, gain=20)
+check("microphone and other sound together: limiter peak", np.abs(run(noise / np.abs(noise).max(), 3 * other)[0]).max(), 0.8913)
 
 # Switching between modes must not click: compare the steepest step of a 300 Hz tone
 start(mode=MIC1)

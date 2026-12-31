@@ -7,7 +7,7 @@
  *   3. one FIR filter per microphone; their sum is the selected mode
  *   4. noise reduction (noise_reduction.c), if it is on
  *   5. voice effect (voice_fx.c), if one is chosen
- *   6. gain, mute, and a peak limiter at -1 dBFS
+ *   6. gain, mute, other sound, and a peak limiter at -1 dBFS
  *
  * The modes only differ in the filter coefficients, so all delay the sound by BEAM_DELAY
  * samples (0.67 ms); the noise reduction adds NOISE_DELAY. Changes fade over one block,
@@ -58,7 +58,9 @@ void mic_dsp_init(void);
  * waiting: try again later. */
 bool mic_dsp_configure(const mic_config_t *config);
 
-/* mic1, mic2: DSP_BLOCK samples each, changed in place. out: DSP_BLOCK samples. */
-void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels);
+/* mic1, mic2: DSP_BLOCK samples each, changed in place. out: DSP_BLOCK samples.
+ * extra: DSP_BLOCK samples of other sound, mixed in before the limiter and heard even while
+ * muted, or NULL. */
+void mic_dsp_run(float *mic1, float *mic2, float *out, const float *extra, mic_levels_t *levels);
 
 #endif

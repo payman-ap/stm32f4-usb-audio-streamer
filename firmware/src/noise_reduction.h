@@ -15,9 +15,11 @@
 
 void noise_reduction_init(void);
 
-/* Changes x in place. floor: how far noise may be lowered, as a factor: 0.1 = 20 dB,
+/* Changes x in place. robot: gives the voice a constant pitch, by one pulse with the
+ * spectrum of the voice every 512 samples; also works without noise reduction.
+ * floor: how far noise may be lowered, as a factor: 0.1 = 20 dB,
  * 1 = off. Switching on takes 0.13 s, in which it learns the noise. */
-void noise_reduction_run(float *x, float floor);
+void noise_reduction_run(float *x, float floor, bool robot);
 
 /* True if the next call is the longer one of two: a bad moment for other extra work. */
 bool noise_reduction_busy_next(void);

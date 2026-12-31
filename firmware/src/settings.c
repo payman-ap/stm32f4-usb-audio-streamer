@@ -2,6 +2,7 @@
  * last valid one counts. The sector is only erased at start-up, when it is full, because
  * erasing stops the processor. Writing one record takes well under a millisecond. */
 #include "settings.h"
+#include "voice_fx.h"
 #include "stm32f4xx_hal.h"
 #include <stdbool.h>
 #include <string.h>
@@ -38,7 +39,8 @@ static const struct
   [SET_MONITOR] = {0, 100, 0, false}, /* off after a restart, so that it cannot howl by surprise */
   [SET_TEST] = {0, 4, 0, false},
   [SET_NOISE] = {0, 30, 15, true},
-  [SET_VOICE] = {0, 1, 0, true}, /* stays on after a restart, so that a disguise is not lost by surprise */
+  [SET_SOUNDS] = {0, 100, 60, true},
+  [SET_VOICE] = {0, VOICE_COUNT - 1, 0, true}, /* stays on after a restart, so that a disguise is not lost by surprise */
 };
 
 volatile int16_t settings[SET_COUNT];

@@ -5,3 +5,6 @@ backup/
 *.wav
 __pycache__/
 dist/
+# Downloaded recordings for the soundboard: only on this PC
+firmware/sounds/
+firmware/src/sounds_local.h

@@ -1,5 +1,6 @@
 #include "usb_control.h"
 #include "settings.h"
+#include "soundboard.h"
 #include "stm32f4xx_hal.h"
 #include "usbd_core.h"
 #include "usbd_ioreq.h"
@@ -12,13 +13,15 @@
 #define DESC_HID         0x21U
 #define DESC_HID_REPORT  0x22U
 
-const uint8_t control_hid_desc[CONTROL_HID_DESC_BYTES] = {
+const uint8_t control_hid_desc[] = {
   0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01,          /* vendor page, collection */
   0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x3F, /* 63 bytes */
-  0x85, 0x01, 0x09, 0x01, 0xB1, 0x02,                /* feature reports 1 to 3 */
+  0x85, 0x01, 0x09, 0x01, 0xB1, 0x02,                /* feature reports 1 to 4 */
   0x85, 0x02, 0x09, 0x02, 0xB1, 0x02,
   0x85, 0x03, 0x09, 0x03, 0xB1, 0x02,
+  0x85, 0x04, 0x09, 0x04, 0xB1, 0x02,
   0xC0};
+_Static_assert(sizeof(control_hid_desc) == CONTROL_HID_DESC_BYTES, "Windows refuses a wrong length");
 
 __ALIGN_BEGIN static uint8_t reply[REPORT_BYTES] __ALIGN_END;
 __ALIGN_BEGIN static uint8_t received[REPORT_BYTES] __ALIGN_END;
@@ -70,6 +73,15 @@ bool control_setup(USBD_HandleTypeDef *pdev, USBD_SetupReqTypedef *req, const ui
         }
       } else if (low == 3U) {
         memcpy(reply, &status, sizeof(status));
+      } else if (low == 4U) {
+        uint32_t used = 2;
+        for (uint32_t i = 0; i < sound_count; i++) {
+          const uint32_t bytes = strlen(sounds[i].name) + 1U;
+          if (used + bytes > sizeof(reply)) break;
+          memcpy(&reply[used], sounds[i].name, bytes);
+          used += bytes;
+          reply[1]++;
+        }
       } else {
         return false;
       }
@@ -82,6 +94,10 @@ bool control_setup(USBD_HandleTypeDef *pdev, USBD_SetupReqTypedef *req, const ui
 
 void control_data_received(void)
 {
-  if (receiving >= 4U && received[0] == 1U) settings_set(received[1], (int16_t)(received[2] | (received[3] << 8)));
+  if (receiving >= 4U && received[0] == 1U) {
+    const int16_t value = (int16_t)(received[2] | (received[3] << 8));
+    if (received[1] == CONTROL_PLAY) soundboard_play(value);
+    else settings_set(received[1], value);
+  }
   receiving = 0;
 }

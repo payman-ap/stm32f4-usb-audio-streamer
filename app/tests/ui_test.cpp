@@ -92,7 +92,7 @@ int main(int argc, char *argv[])
         std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
         return failures != 0;
     }
-    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise(), board->voice()};
+    const int before[] = {board->mode(), board->angle(), board->front(), board->trim(), board->gain(), board->noise(), board->voice(), board->soundLevel()};
 
     QTest::qWait(500);
     check(board->mic1Db() > -110 && board->mic1Db() < 0 && board->cpuLoad() > 5, "status arrives");
@@ -107,9 +107,6 @@ int main(int argc, char *argv[])
     for (float v : audio->recent()) loudest = std::max(loudest, std::abs(v));
     check(loudest < 1e-6f, "muted output is silent");
     click("muteToggle"); check(stays([&] { return board->mute(); }, 0), "mute off");
-    click("voice1"); check(stays([&] { return board->voice(); }, 1), "voice: anonymous");
-    picture("home_anonymous");
-    click("voice0"); check(stays([&] { return board->voice(); }, 0), "voice: normal");
     board->setNoise(12); QTest::qWait(100);
     click("noiseToggle"); check(stays([&] { return board->noise(); }, 0), "noise reduction off");
     click("noiseToggle"); check(stays([&] { return board->noise(); }, 12), "noise reduction on, same strength as before");
@@ -126,7 +123,32 @@ int main(int argc, char *argv[])
     click("listenToggle"); check(!audio->listening(), "listen live off");
     audio->setVolume(volume);
 
-    click("nav1"); QTest::qWait(300);
+    click("voiceButton"); QTest::qWait(300);
+    for (int v : {2, 3, 4, 5, 6, 1, 0}) {
+        click(QByteArray("voice") + QByteArray::number(v));
+        check(stays([&] { return board->voice(); }, v), ("voice " + std::to_string(v)).c_str());
+    }
+    clickSlider("soundsSlider", 0.25);
+    check(stays([&] { return board->soundLevel(); }, 25), "loudness of the sounds: a quarter = 25 %");
+    check(board->sounds().size() >= 3, "names of the sounds arrive");
+    std::printf("      %s\n", qPrintable(board->sounds().join(", ")));
+    board->setMute(1); // so that only the sound is heard
+    QTest::qWait(300);
+    click("sound1");
+    check(QTest::qWaitFor([&] { return board->sound() == 1 && board->soundProgress() > 0.1; }, 2000), "sound plays, with progress");
+    float soundPeak = 0;
+    for (float v : audio->recent()) soundPeak = std::max(soundPeak, std::abs(v));
+    check(soundPeak > 0.02f, "the PC hears it, though the microphone is muted");
+    picture("fun");
+    click("sound1"); QTest::qWait(250);
+    check(board->sound() == 1 && board->soundProgress() < 0.15, "a second click starts it again");
+    click("sound0");
+    check(QTest::qWaitFor([&] { return board->sound() == 0; }, 1000), "another sound replaces it");
+    click("stopSound");
+    check(QTest::qWaitFor([&] { return board->sound() == -1; }, 1000), "stop");
+    board->setMute(0);
+
+    click("nav2"); QTest::qWait(300);
     check(speaker->available(), "speaker found");
     const double speakerVolume = speaker->volume();
     const bool speakerMuted = speaker->muted();
@@ -146,7 +168,7 @@ int main(int argc, char *argv[])
     click("toneButton"); check(stays([&] { return board->test(); }, 0), "test sound off");
     picture("sound");
 
-    click("nav2"); QTest::qWait(300);
+    click("nav3"); QTest::qWait(300);
     clickSlider("gainSlider", 0.5);
     check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
     clickSlider("noiseSlider", 0.5);
@@ -157,14 +179,14 @@ int main(int argc, char *argv[])
     std::printf("      correction found: %.1f dB\n", board->trim() / 10.0);
     picture("mic");
 
-    click("nav3"); QTest::qWait(300);
+    click("nav4"); QTest::qWait(300);
     picture("beam_directional");
     click("front1"); check(stays([&] { return board->front(); }, 1), "front: mic 2");
     click("mode2"); check(stays([&] { return board->mode(); }, 2), "mode: beam");
     board->setAngle(45);
     check(stays([&] { return board->angle(); }, 45), "angle 45");
     picture("beam");
-    click("nav4"); picture("settings");
+    click("nav5"); picture("settings");
     window->resize(860, 600); click("nav0"); picture("home_small");
 
     // Independent hand calculations
@@ -178,6 +200,7 @@ int main(int argc, char *argv[])
     board->setTrim(before[3]); board->setGain(before[4]);
     board->setNoise(before[5]);
     board->setVoice(before[6]);
+    board->setSoundLevel(before[7]);
     QTest::qWait(500);
     check(warnings == 0, "no QML warnings");
     std::printf(failures ? "%d FAILED\n" : "ALL PASSED\n", failures);
