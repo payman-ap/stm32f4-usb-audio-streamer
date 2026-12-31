@@ -1,3 +1,5 @@
 build/
 # Dump of the firmware that was on the board before this project
 backup/
+# Test recordings
+*.wav
