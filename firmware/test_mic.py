@@ -51,24 +51,39 @@ def call(obj, index, *args):
     return C.WINFUNCTYPE(C.HRESULT, C.c_void_p, *types)(vtable[index])(obj, *args)
 
 
-def find_device():
+def release(*objects):
+    """An exclusive stream blocks the device until all its objects are released."""
+    for obj in objects:
+        if obj:
+            C.WINFUNCTYPE(C.c_ulong, C.c_void_p)(C.cast(obj, C.POINTER(C.POINTER(C.c_void_p)))[0][2])(obj)
+
+
+def find_device(playback=False, default=False):
+    """Returns (device, name) of the board, or of the Windows default device."""
     ole32.CoInitializeEx(None, 0)
     enum, devices, count = C.c_void_p(), C.c_void_p(), C.c_uint32()
     ole32.CoCreateInstance(guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), None, 23,
                            guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), C.byref(enum))
-    call(enum, 3, C.c_uint32(1), C.c_uint32(1), C.byref(devices))  # active recording devices
-    call(devices, 3, C.byref(count))
+    flow = C.c_uint32(0 if playback else 1)
+    if default:
+        dev = C.c_void_p()
+        call(enum, 4, flow, C.c_uint32(0), C.byref(dev))
+    else:
+        call(enum, 3, flow, C.c_uint32(1), C.byref(devices))  # active devices
+        call(devices, 3, C.byref(count))
     key = PropertyKey(guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 14)  # friendly name
     names = []
-    for i in range(count.value):
-        dev, store, value = C.c_void_p(), C.c_void_p(), PropVariant()
-        call(devices, 4, C.c_uint32(i), C.byref(dev))
+    for i in range(1 if default else count.value):
+        store, value = C.c_void_p(), PropVariant()
+        if not default:
+            dev = C.c_void_p()
+            call(devices, 4, C.c_uint32(i), C.byref(dev))
         call(dev, 4, C.c_uint32(0), C.byref(store))
         call(store, 5, C.byref(key), C.byref(value))
         names.append(value.text)
-        if NAME in (value.text or ""):
+        if default or NAME in (value.text or ""):
             return dev, value.text
-    raise SystemExit(f"'{NAME}' not found among recording devices: {names}")
+    raise SystemExit(f"'{NAME}' not found among the devices: {names}")
 
 
 def record(seconds):
@@ -102,6 +117,7 @@ def record(seconds):
             call(capture, 4, frames)
     finally:
         call(client, 11)
+        release(capture, client, dev)
     if frames_total < frames_wanted:
         print(f"WARNING: only {frames_total} of {frames_wanted} frames arrived")
     if gaps:

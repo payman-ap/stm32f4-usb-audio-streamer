@@ -6,6 +6,7 @@
 #include "audioengine.h"
 #include "beampattern.h"
 #include "board.h"
+#include "speaker.h"
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -49,12 +50,19 @@ int main(int argc, char *argv[])
     auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().first());
     auto *board = qml.singletonInstance<Board *>("Streamer", "Board");
     auto *audio = qml.singletonInstance<AudioEngine *>("Streamer", "AudioEngine");
+    auto *speaker = qml.singletonInstance<Speaker *>("Streamer", "Speaker");
     const QString folder = argc > 1 ? argv[1] : ".";
 
     const auto click = [&](const char *name, double fx = 0.5) {
         QQuickItem *item = findItem(window->contentItem(), name);
         if (!item) { check(false, name); return; }
         const QPointF p = item->mapToScene(QPointF(item->width() * fx, item->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p.toPoint());
+    };
+    const auto clickSlider = [&](const char *name, double fx) { // the slider is below its label
+        QQuickItem *item = findItem(window->contentItem(), name);
+        if (!item) { check(false, name); return; }
+        const QPointF p = item->mapToScene(QPointF(10 + (item->width() - 20) * fx, item->height() - 15));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p.toPoint());
     };
     const auto picture = [&](const char *name) {
@@ -113,27 +121,42 @@ int main(int argc, char *argv[])
     audio->setVolume(volume);
 
     click("nav1"); QTest::qWait(300);
-    click("gainSlider", 0.5);
-    QQuickItem *gain = findItem(window->contentItem(), "gainSlider");
-    const QPointF middle = gain->mapToScene(QPointF(gain->width() / 2, gain->height() - 15));
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, middle.toPoint());
-    check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
+    check(speaker->available(), "speaker found");
+    const double speakerVolume = speaker->volume();
+    const bool speakerMuted = speaker->muted();
+    speaker->setMuted(false);
+    clickSlider("volumeSlider", 0.25);
+    QTest::qWait(600);
+    check(std::abs(speaker->volume() - 0.25) < 0.02, "volume slider: a quarter = 25 %");
+    check(std::abs(speaker->db() - board->speakerVolumeDb()) < 0.3, "the board received this volume");
+    std::printf("      25 %% = %.1f dB\n", board->speakerVolumeDb());
+    click("speakerMute"); QTest::qWait(600);
+    check(speaker->muted() && board->speakerMuted(), "speaker mute on");
+    click("speakerMute"); QTest::qWait(600);
+    check(!speaker->muted() && !board->speakerMuted(), "speaker mute off");
+    speaker->setVolume(speakerVolume);
+    speaker->setMuted(speakerMuted);
     click("toneButton"); check(stays([&] { return board->test(); }, 2), "test sound on");
     click("toneButton"); check(stays([&] { return board->test(); }, 0), "test sound off");
+    picture("sound");
+
+    click("nav2"); QTest::qWait(300);
+    clickSlider("gainSlider", 0.5);
+    check(stays([&] { return board->gain(); }, 20), "gain slider: middle = 20 dB");
     click("matchButton");
     check(board->matchProgress() >= 0, "matching runs");
     check(QTest::qWaitFor([&] { return board->matchProgress() < 0; }, 9000), "matching finishes");
     std::printf("      correction found: %.1f dB\n", board->trim() / 10.0);
     picture("mic");
 
-    click("nav2"); QTest::qWait(300);
+    click("nav3"); QTest::qWait(300);
     picture("beam_directional");
     click("front1"); check(stays([&] { return board->front(); }, 1), "front: mic 2");
     click("mode2"); check(stays([&] { return board->mode(); }, 2), "mode: beam");
     board->setAngle(45);
     check(stays([&] { return board->angle(); }, 45), "angle 45");
     picture("beam");
-    click("nav3"); picture("settings");
+    click("nav4"); picture("settings");
     window->resize(860, 600); click("nav0"); picture("home_small");
 
     // Independent hand calculations

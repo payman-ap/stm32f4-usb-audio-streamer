@@ -36,7 +36,7 @@ static const struct
   [SET_GAIN] = {0, 40, 12, true},
   [SET_MUTE] = {0, 1, 0, false},
   [SET_MONITOR] = {0, 100, 0, false}, /* off after a restart, so that it cannot howl by surprise */
-  [SET_TEST] = {0, 2, 0, false},
+  [SET_TEST] = {0, 4, 0, false},
 };
 
 volatile int16_t settings[SET_COUNT];

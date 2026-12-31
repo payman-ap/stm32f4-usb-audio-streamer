@@ -27,6 +27,12 @@ typedef struct __attribute__((packed))
   uint32_t late_blocks;
   uint32_t usb_resyncs;
   uint32_t usb_missed;
+  uint8_t playing;        /* 1 while the PC plays sound */
+  uint8_t muted;          /* speaker, set by the PC like the volume */
+  int16_t volume_cdb;
+  int16_t play_cdb[2];    /* PC sound, left and right, after the volume */
+  uint16_t play_waiting;  /* frames in the buffer; the feedback holds it at PLAY_TARGET */
+  uint32_t play_dropouts; /* gaps in the PC sound */
 } status_report_t;
 
 extern const uint8_t control_hid_desc[CONTROL_HID_DESC_BYTES];

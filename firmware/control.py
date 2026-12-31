@@ -11,7 +11,8 @@
   gain     0 to 40 dB
   mute     0 or 1
   monitor  0 to 100 %: hear the microphone on the sound output (loudspeakers can howl!)
-  test     off, counter (instead of sound, for test_mic.py), tone (beeps on the sound output)
+  test     off, tone (beeps on the sound output), and for the test programs: counter,
+           loop_left, loop_right
 
 Changed settings are kept after unplugging, except mute, monitor and test.
 """
@@ -22,12 +23,13 @@ import time
 from ctypes import wintypes as W
 
 NAMES = ["mode", "angle", "front", "trim", "gain", "mute", "monitor", "test"]
-CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone"], "front": ["1", "2"]}
+CHOICES = {"mode": ["mic1", "mic2", "beam", "directional"], "test": ["off", "counter", "tone", "loop_left", "loop_right"], "front": ["1", "2"]}
 SCALE = {"trim": 10}
 DEVICE = "vid_0483&pid_5730"
-STATUS = "<BBhhhhHHHIII"
+STATUS = "<BBhhhhHHHIIIBBhhhHI"
 STATUS_NAMES = ["report", "streaming", "mic1", "mic2", "out", "limiter", "dsp", "dsp_peak", "cpu",
-                "late_blocks", "usb_resyncs", "usb_missed"]
+                "late_blocks", "usb_resyncs", "usb_missed", "playing", "muted", "volume",
+                "play_left", "play_right", "play_waiting", "play_dropouts"]
 
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
 setupapi = C.WinDLL("setupapi", use_last_error=True)
@@ -113,7 +115,7 @@ class Board:
 
     def status(self):
         s = dict(zip(STATUS_NAMES, struct.unpack_from(STATUS, self._get(3))))
-        for k in ("mic1", "mic2", "out", "limiter"):
+        for k in ("mic1", "mic2", "out", "limiter", "volume", "play_left", "play_right"):
             s[k] /= 100
         for k in ("dsp", "dsp_peak", "cpu"):
             s[k] /= 10
@@ -123,7 +125,9 @@ class Board:
 def line(s):
     return (f"mic 1 {s['mic1']:6.1f}  mic 2 {s['mic2']:6.1f}  out {s['out']:6.1f} dBFS  limiter {s['limiter']:5.1f} dB  "
             f"sound {s['dsp']:4.1f} % (peak {s['dsp_peak']:4.1f})  processor {s['cpu']:4.1f} %  "
-            f"late {s['late_blocks']}  {'recording' if s['streaming'] else 'idle'}")
+            f"late {s['late_blocks']}  {'recording' if s['streaming'] else 'idle'}  |  PC sound "
+            + (f"{s['play_left']:.0f} {s['play_right']:.0f} dBFS" if s["playing"] else "off")
+            + f", volume {'muted' if s['muted'] else str(s['volume']) + ' dB'}, dropouts {s['play_dropouts']}")
 
 
 if __name__ == "__main__":

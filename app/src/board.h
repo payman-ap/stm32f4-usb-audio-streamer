@@ -33,6 +33,9 @@ class Board : public QObject
     Q_PROPERTY(double limiterDb READ limiterDb NOTIFY statusChanged)
     Q_PROPERTY(double cpuLoad READ cpuLoad NOTIFY statusChanged)
     Q_PROPERTY(double dspLoad READ dspLoad NOTIFY statusChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY statusChanged) // the PC sends sound
+    Q_PROPERTY(double playLeftDb READ playLeftDb NOTIFY statusChanged)
+    Q_PROPERTY(double playRightDb READ playRightDb NOTIFY statusChanged)
     Q_PROPERTY(int problems READ problems NOTIFY statusChanged) // lost blocks and packets
 
     // Matching the microphones: 0 to 1 while measuring, otherwise -1
@@ -72,6 +75,11 @@ public:
     double limiterDb() const { return m_status.limiter; }
     double cpuLoad() const { return m_status.cpu; }
     double dspLoad() const { return m_status.dsp; }
+    bool playing() const { return m_status.playing; }
+    double playLeftDb() const { return m_status.playLeft; }
+    double playRightDb() const { return m_status.playRight; }
+    double speakerVolumeDb() const { return m_status.speakerVolume; } // as the board received it
+    bool speakerMuted() const { return m_status.speakerMuted; }
     int problems() const { return m_status.problems; }
     double matchProgress() const { return m_matchProgress; }
 
@@ -90,6 +98,8 @@ private:
     struct Status
     {
         double mic1 = -130, mic2 = -130, out = -130, limiter = 0, dsp = 0, cpu = 0;
+        double playLeft = -130, playRight = -130, speakerVolume = 0;
+        bool playing = false, speakerMuted = false;
         int problems = 0;
     };
 

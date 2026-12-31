@@ -10,8 +10,8 @@ ColumnLayout {
     readonly property var explanations: [
         qsTr("Only microphone 1. It hears all directions alike."),
         qsTr("Only microphone 2. It hears all directions alike."),
-        qsTr("Adds both microphones, aimed at the chosen angle. This lowers the noise a little and reduces high sounds from the sides."),
-        qsTr("Reduces sound from behind. Point the line through both microphones at your mouth.")]
+        qsTr("For microphones side by side, both facing you. Adds them, aimed at the chosen angle: a little less noise, and less high sound from the sides."),
+        qsTr("For microphones one behind the other, in line with your mouth. Reduces sound from behind. If both face you side by side, use Beam: this mode would weaken your voice.")]
 
     Card {
         title: qsTr("Mode")

@@ -169,7 +169,12 @@ void Board::run()
                 s.limiter = get<qint16>(*r, 8) / 100.0;
                 s.dsp = get<quint16>(*r, 10) / 10.0;
                 s.cpu = get<quint16>(*r, 14) / 10.0;
-                s.problems = static_cast<int>(get<quint32>(*r, 16) + get<quint32>(*r, 20));
+                s.problems = static_cast<int>(get<quint32>(*r, 16) + get<quint32>(*r, 20) + get<quint32>(*r, 38));
+                s.playing = (*r)[28] != 0;
+                s.speakerMuted = (*r)[29] != 0;
+                s.speakerVolume = get<qint16>(*r, 30) / 100.0;
+                s.playLeft = get<qint16>(*r, 32) / 100.0;
+                s.playRight = get<qint16>(*r, 34) / 100.0;
                 QMetaObject::invokeMethod(this, [=, this] { applyStatus(s); });
             }
         }

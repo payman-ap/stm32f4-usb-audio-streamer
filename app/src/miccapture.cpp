@@ -1,44 +1,17 @@
 #include "miccapture.h"
+#include "endpoint.h"
 
 #include <windows.h>
-#include <initguid.h> // makes the next headers define their constants here
 #include <audioclient.h>
 #include <avrt.h>
-#include <mmdeviceapi.h>
-#include <functiondiscoverykeys_devpkey.h> // needs mmdeviceapi.h first
-#include <wrl/client.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cwchar>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
-ComPtr<IMMDevice> findMicrophone()
-{
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    ComPtr<IMMDeviceCollection> devices;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))
-        || FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices)))
-        return {};
-    UINT count = 0;
-    devices->GetCount(&count);
-    for (UINT i = 0; i < count; ++i) {
-        ComPtr<IMMDevice> device;
-        ComPtr<IPropertyStore> store;
-        if (FAILED(devices->Item(i, &device)) || FAILED(device->OpenPropertyStore(STGM_READ, &store))) continue;
-        PROPVARIANT name;
-        PropVariantInit(&name);
-        const bool match = SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR
-                           && std::wcsstr(name.pwszVal, L"STM32F4 Audio Streamer");
-        PropVariantClear(&name);
-        if (match) return device;
-    }
-    return {};
-}
-
 ComPtr<IAudioClient2> openClient(IMMDevice *device, bool raw, HANDLE event)
 {
     ComPtr<IAudioClient2> client;
@@ -89,7 +62,7 @@ void MicCapture::run()
 
 void MicCapture::record()
 {
-    const ComPtr<IMMDevice> device = findMicrophone();
+    const ComPtr<IMMDevice> device = findBoardEndpoint(eCapture);
     if (!device) return;
     const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!event) return;

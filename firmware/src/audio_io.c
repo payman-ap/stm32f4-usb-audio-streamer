@@ -31,6 +31,15 @@ static volatile uint32_t blocks_captured, blocks_done;
 static volatile int32_t ring[AUDIO_RING_FRAMES];
 static audio_stats_t stats = {.limiter_gain = 1.0f};
 
+/* PC sound. The USB interrupt writes, process() reads. The counts wrap at 2^32. */
+static volatile int32_t play_ring[AUDIO_RING_FRAMES][2];
+static volatile uint32_t play_written, play_session, play_session_start;
+static volatile bool play_open;    /* the PC is sending */
+static volatile bool play_running; /* process() is reading */
+static volatile uint32_t play_offset; /* read position minus captured frames, while running */
+static uint32_t play_read;
+static volatile float play_gain;
+
 static uint32_t swap_halves(uint32_t v) { return (v << 16) | (v >> 16); }
 
 static int32_t to_24_bit(float x)
@@ -119,11 +128,90 @@ void HAL_I2S_MspInit(I2S_HandleTypeDef *h)
   HAL_NVIC_EnableIRQ(DMA1_Stream3_IRQn);
 }
 
+/* ---- Sound from the PC ---- */
+
+/* Fills one block. `first` is the number of the first frame of the captured block. */
+static void read_play_block(float *left, float *right, uint32_t first)
+{
+  static uint32_t session;
+  static float gain;
+  uint32_t available = play_written - play_read;
+
+  if (session != play_session) { /* the PC started again */
+    session = play_session;
+    play_running = false;
+  }
+  if (play_running && (available < AUDIO_BLOCK_FRAMES || available > AUDIO_RING_FRAMES - AUDIO_BLOCK_FRAMES)) {
+    play_running = false;
+    if (play_open) {
+      stats.play_dropouts++;
+      play_session_start = play_written; /* collect again */
+    }
+  }
+  if (!play_running && play_open && play_written - play_session_start >= PLAY_TARGET) {
+    play_read = play_written - PLAY_TARGET;
+    play_offset = play_read - (first + AUDIO_BLOCK_FRAMES);
+    play_running = true;
+  }
+
+  if (!play_running) {
+    for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) left[i] = right[i] = 0.0f;
+    gain = play_gain;
+    return;
+  }
+  const float step = (play_gain - gain) / (float)AUDIO_BLOCK_FRAMES;
+  for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) {
+    const volatile int32_t *frame = play_ring[(play_read + i) % AUDIO_RING_FRAMES];
+    const float g = (gain + step * (float)i) * (1.0f / FULL_SCALE);
+    left[i] = (float)frame[0] * g;
+    right[i] = (float)frame[1] * g;
+  }
+  play_read += AUDIO_BLOCK_FRAMES;
+  gain = play_gain;
+}
+
+void audio_play_start(void)
+{
+  play_session_start = play_written;
+  play_session++;
+  play_open = true;
+}
+
+void audio_play_stop(void) { play_open = false; }
+
+void audio_play_write(const uint8_t *p, uint32_t frames)
+{
+  uint32_t w = play_written;
+  for (uint32_t i = 0; i < frames; i++, w++, p += 6) {
+    volatile int32_t *frame = play_ring[w % AUDIO_RING_FRAMES];
+    frame[0] = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) >> 8;
+    frame[1] = (int32_t)((uint32_t)p[3] << 8 | (uint32_t)p[4] << 16 | (uint32_t)p[5] << 24) >> 8;
+  }
+  play_written = w;
+}
+
+uint32_t audio_play_feedback(void)
+{
+  int32_t correction = 0;
+  if (play_running) {
+    /* A frame too few in the buffer asks for 1/512 frame more per ms, so errors shrink with
+     * a time constant of 0.5 s and the clock difference shifts the level by a few frames. */
+    int32_t waiting = (int32_t)(play_written - (audio_frames_captured() + play_offset));
+    correction = ((int32_t)PLAY_TARGET - waiting) * 32;
+    if (correction > 8192) correction = 8192; /* half a frame */
+    if (correction < -8192) correction = -8192;
+  }
+  return (uint32_t)((int32_t)((AUDIO_FS_HZ / 1000U) << 14) + correction);
+}
+
+void audio_play_set_gain(float gain) { play_gain = gain; }
+
 /* ---- One block ---- */
 
 static void process(uint32_t block)
 {
   static float mic1[AUDIO_BLOCK_FRAMES], mic2[AUDIO_BLOCK_FRAMES], out[AUDIO_BLOCK_FRAMES];
+  static float play[2][AUDIO_BLOCK_FRAMES];
   static bool tone_on;
   const uint32_t half = (block & 1U) * AUDIO_BLOCK_FRAMES;
   const uint32_t first = block * AUDIO_BLOCK_FRAMES;
@@ -138,20 +226,26 @@ static void process(uint32_t block)
   mic_levels_t levels;
   mic_dsp_run(mic1, mic2, out, &levels);
 
+  read_play_block(play[0], play[1], first);
+
+  const bool loop = test == TEST_LOOP_LEFT || test == TEST_LOOP_RIGHT;
+  const float *to_pc = loop ? play[test - TEST_LOOP_LEFT] : out;
   for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) {
     uint32_t frame = first + i;
-    ring[frame % AUDIO_RING_FRAMES] = test == TEST_COUNTER ? (int32_t)(frame & 0x3FFFFFU) : to_24_bit(out[i]);
+    ring[frame % AUDIO_RING_FRAMES] = test == TEST_COUNTER ? (int32_t)(frame & 0x3FFFFFU) : to_24_bit(to_pc[i]);
   }
 
   if (test == TEST_TONE && !tone_on) test_tone_restart();
   tone_on = test == TEST_TONE;
   const float monitor = (float)settings[SET_MONITOR] * 0.01f;
-  if (monitor == 0.0f && !tone_on) {
+  if (loop || (monitor == 0.0f && !tone_on && !play_running)) { /* the loop test signals are noise */
     for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) tx[half + i][0] = tx[half + i][1] = 0;
   } else {
     for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) {
       float left = out[i] * monitor, right = left;
       if (tone_on) test_tone_next(&left, &right);
+      left += play[0][i];
+      right += play[1][i];
       tx[half + i][0] = swap_halves((uint32_t)to_24_bit(left) << 8);
       tx[half + i][1] = swap_halves((uint32_t)to_24_bit(right) << 8);
     }
@@ -161,6 +255,12 @@ static void process(uint32_t block)
   for (int m = 0; m < 2; m++) stats.mic_power[m] += a * (levels.mic_power[m] - stats.mic_power[m]);
   stats.out_power += a * (levels.out_power - stats.out_power);
   stats.limiter_gain = levels.limiter_gain;
+  stats.play_waiting = play_running ? play_written - play_read : 0U;
+  for (int c = 0; c < 2; c++) {
+    float sum = 0.0f;
+    for (uint32_t i = 0; i < AUDIO_BLOCK_FRAMES; i++) sum += play[c][i] * play[c][i];
+    stats.play_power[c] += a * (sum / (float)AUDIO_BLOCK_FRAMES - stats.play_power[c]);
+  }
 }
 
 void PendSV_Handler(void)

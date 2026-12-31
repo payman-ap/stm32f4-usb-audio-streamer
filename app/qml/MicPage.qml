@@ -36,37 +36,6 @@ ColumnLayout {
     }
 
     Card {
-        title: qsTr("Sound output of the board")
-        note: qsTr("The jack on the PCM5102 is a line output, made for powered speakers. Headphones may be quiet or thin.")
-        enabled: Board.connected
-        LabeledSlider {
-            objectName: "monitorSlider"
-            label: qsTr("Microphone in the output")
-            from: 0; to: 100
-            value: Board.monitor
-            valueText: Board.monitor === 0 ? qsTr("Off") : Board.monitor + " %"
-            onMoved: v => Board.monitor = v
-        }
-        Text {
-            visible: Board.monitor > 0
-            text: qsTr("Speakers near the microphones can howl. Start low.")
-            color: Theme.warning
-            font.pixelSize: 13
-        }
-        Chip {
-            objectName: "toneButton"
-            text: Board.test === Board.TestTone ? qsTr("Stop test sound") : qsTr("Play test sound")
-            selected: Board.test === Board.TestTone
-            onClicked: Board.test = Board.test === Board.TestTone ? Board.TestOff : Board.TestTone
-        }
-        Text {
-            text: qsTr("One low beep on the left, then two high beeps on the right.")
-            color: Theme.dim
-            font.pixelSize: 13
-        }
-    }
-
-    Card {
         title: qsTr("Match the microphones")
         note: qsTr("Beam and Directional need both microphones equally loud. Play steady noise, such as a fan, from a few meters away, then press the button and stay quiet for 3 seconds.")
         enabled: Board.connected

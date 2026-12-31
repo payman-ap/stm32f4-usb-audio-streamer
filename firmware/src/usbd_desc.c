@@ -13,7 +13,7 @@ __ALIGN_BEGIN static uint8_t device_desc[USB_LEN_DEV_DESC] __ALIGN_END = {
   USB_MAX_EP0_SIZE,
   LOBYTE(VID), HIBYTE(VID),
   LOBYTE(PID), HIBYTE(PID),
-  0x00, 0x03,             /* device version */
+  0x00, 0x04,             /* device version; new descriptors need a new one */
   USBD_IDX_MFC_STR, USBD_IDX_PRODUCT_STR, USBD_IDX_SERIAL_STR,
   USBD_MAX_NUM_CONFIGURATION};
 

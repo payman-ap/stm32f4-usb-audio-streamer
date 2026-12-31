@@ -29,7 +29,7 @@ add_library(cube OBJECT
   ${DEV}/Source/Templates/gcc/startup_stm32f411xe.s)
 
 add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/settings.c
-  src/test_tone.c src/usb_control.c src/usb_mic.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
+  src/test_tone.c src/usb_control.c src/usb_audio.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
 target_compile_options(audio_streamer PRIVATE -Wall -Wextra)
 
 set_source_files_properties(src/mic_dsp.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
