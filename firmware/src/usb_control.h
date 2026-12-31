@@ -1,0 +1,41 @@
+/* Settings and status over USB: a HID device with vendor-defined feature reports. Windows
+ * needs no driver for it, and programs need no administrator rights.
+ *
+ * Every report has 64 bytes: the report number, then 63 bytes, little-endian.
+ *   1, write: uint8 setting, int16 value (see settings.h)
+ *   2, read:  uint8 protocol version, uint8 number of settings, int16 values[]
+ *   3, read:  status_report_t */
+#ifndef USB_CONTROL_H
+#define USB_CONTROL_H
+
+#include "usbd_def.h"
+#include <stdbool.h>
+
+#define CONTROL_PROTOCOL_VERSION 1U
+#define CONTROL_HID_DESC_BYTES   35U
+
+typedef struct __attribute__((packed))
+{
+  uint8_t report;       /* 3 */
+  uint8_t streaming;    /* 1 while the PC records */
+  int16_t mic_cdb[2];   /* levels in 0.01 dBFS, RMS */
+  int16_t out_cdb;
+  int16_t limiter_cdb;  /* 0 or less */
+  uint16_t dsp_permille;      /* time for the sound processing, average */
+  uint16_t dsp_peak_permille; /* longest block since the last update */
+  uint16_t cpu_permille;      /* whole processor */
+  uint32_t late_blocks;
+  uint32_t usb_resyncs;
+  uint32_t usb_missed;
+} status_report_t;
+
+extern const uint8_t control_hid_desc[CONTROL_HID_DESC_BYTES];
+
+/* Main loop: publishes a new status. */
+void control_set_status(const status_report_t *status);
+
+/* Requests to the HID interface. Returns false if the request is not supported. */
+bool control_setup(USBD_HandleTypeDef *pdev, USBD_SetupReqTypedef *req, const uint8_t *hid_descriptor);
+void control_data_received(void);
+
+#endif

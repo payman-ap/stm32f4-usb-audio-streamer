@@ -1,8 +1,8 @@
 """Records from the board through Windows and reports what arrives.
 
-  python test_mic.py [seconds]            sound level of each mic, saves recording.wav
-  python test_mic.py [seconds] --counter  checks for lost frames; needs mic_test_signal = 1
-                                          in the firmware (set it with the debugger)
+  python test_mic.py [seconds]            sound level, saves recording.wav
+  python test_mic.py [seconds] --counter  checks for lost frames: the board sends a frame
+                                          counter instead of sound during the test
 """
 import ctypes as C
 import sys
@@ -13,8 +13,10 @@ from pathlib import Path
 
 import numpy as np
 
+from control import Board
+
 FS = 48000
-CHANNELS = 2
+CHANNELS = 1
 BYTES_PER_FRAME = CHANNELS * 3
 NAME = "STM32F4 Audio Streamer"
 
@@ -70,12 +72,12 @@ def find_device():
 
 
 def record(seconds):
-    """Returns the raw 24-bit samples as int32, shape (frames, channels)."""
+    """Returns the raw 24-bit samples as int32."""
     dev, name = find_device()
     print("Recording from:", name)
     client, capture = C.c_void_p(), C.c_void_p()
     call(dev, 3, guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), C.c_uint32(23), None, C.byref(client))
-    fmt = Format(0xFFFE, CHANNELS, FS, FS * BYTES_PER_FRAME, BYTES_PER_FRAME, 24, 22, 24, 3,
+    fmt = Format(0xFFFE, CHANNELS, FS, FS * BYTES_PER_FRAME, BYTES_PER_FRAME, 24, 22, 24, 4,
                  guid("00000001-0000-0010-8000-00AA00389B71"))
     exclusive, buffer_100ns = 1, 1_000_000  # 100 ms
     call(client, 3, C.c_uint32(exclusive), C.c_uint32(0), C.c_int64(buffer_100ns), C.c_int64(0), C.byref(fmt), None)
@@ -104,7 +106,7 @@ def record(seconds):
         print(f"WARNING: only {frames_total} of {frames_wanted} frames arrived")
     if gaps:
         print(f"WARNING: Windows reported {gaps} gaps")
-    b = np.frombuffer(b"".join(blocks), np.uint8).reshape(-1, CHANNELS, 3).astype(np.int32)
+    b = np.frombuffer(b"".join(blocks), np.uint8).reshape(-1, 3).astype(np.int32)
     return ((b[..., 0] << 8 | b[..., 1] << 16 | b[..., 2] << 24) >> 8)
 
 
@@ -112,50 +114,39 @@ def db(x):
     return 20 * np.log10(max(float(x), 1e-9))
 
 
-def report_levels(x):
+def report_level(x):
     x = x[FS // 2:] / 2**23  # skip the start; full scale = 1.0
-    for ch, name in enumerate(("left ", "right")):
-        s = x[:, ch].astype(np.float64)
-        ac = s - s.mean()
-        print(f"{name}: level {db(np.sqrt(np.mean(ac**2))):6.1f} dBFS  peak {db(np.abs(ac).max()):6.1f} dBFS"
-              f"  offset {s.mean():+.5f}  different values {len(np.unique(s))}")
-    a, b = x[:, 0] - x[:, 0].mean(), x[:, 1] - x[:, 1].mean()
-    energy = float(np.sqrt((a.astype(float)**2).sum() * (b.astype(float)**2).sum()))
-    if energy:
-        n = 1 << 18
-        cc = np.fft.irfft(np.fft.rfft(a[:n // 2], n) * np.conj(np.fft.rfft(b[:n // 2], n)))
-        lags = np.r_[cc[-48:], cc[:49]]
-        k = int(np.argmax(np.abs(lags)))
-        norm = float(np.linalg.norm(a[:n // 2].astype(float)) * np.linalg.norm(b[:n // 2].astype(float)))
-        print(f"left/right similarity: {lags[k] / norm:+.2f} at {k - 48:+d} samples")
+    print(f"level {db(np.sqrt(np.mean(x**2))):6.1f} dBFS  peak {db(np.abs(x).max()):6.1f} dBFS  offset {x.mean():+.5f}")
 
 
 def check_counter(x):
-    v = x.astype(np.int64)
-    start = np.flatnonzero(v[:, 0])
-    if not len(start):
-        raise SystemExit("FAIL: only silence arrived")
-    v = v[start[0] + FS // 10:]  # skip the start
-    steps = np.diff(v[:, 0])
-    bad = np.count_nonzero((steps != 1) & (steps != -0x3FFFFF))
-    swapped = np.count_nonzero(v[:, 1] != -v[:, 0])
-    print(f"{'PASS' if not bad and not swapped else 'FAIL'}: {len(v)} frames checked, "
-          f"{bad} jumps, {swapped} frames with a wrong right channel")
-    if bad:
-        print("steps at the first jumps:", steps[(steps != 1)][:10])
+    x = x[FS // 10:].astype(np.int64)  # skip the start
+    steps = np.diff(x)
+    bad = np.flatnonzero((steps != 1) & (steps != -0x3FFFFF))
+    ok = len(bad) == 0 and len(x) > 0
+    print(f"{'PASS' if ok else 'FAIL'}: {len(x)} frames checked, {len(bad)} jumps")
+    if len(bad):
+        print("steps at the first jumps:", steps[bad[:10]])
+    return ok
 
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    x = record(float(args[0]) if args else 5)
+    seconds = float(args[0]) if args else 5
     if "--counter" in sys.argv:
-        check_counter(x)
-    else:
-        report_levels(x)
-        path = Path(__file__).with_name("recording.wav")
-        with wave.open(str(path), "wb") as f:
-            f.setnchannels(CHANNELS)
-            f.setsampwidth(3)
-            f.setframerate(FS)
-            f.writeframes(x.astype("<i4").reshape(-1, 1).view(np.uint8)[:, :3].tobytes())
-        print("Saved", path)
+        with Board() as board:
+            board.set("test", "counter")
+            try:
+                x = record(seconds)
+            finally:
+                board.set("test", "off")
+        sys.exit(not check_counter(x))
+    x = record(seconds)
+    report_level(x)
+    path = Path(__file__).with_name("recording.wav")
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(3)
+        f.setframerate(FS)
+        f.writeframes(x.astype("<i4").reshape(-1, 1).view(np.uint8)[:, :3].tobytes())
+    print("Saved", path)

@@ -1,0 +1,214 @@
+#include "mic_dsp.h"
+#include "beam_table.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F         3.14159265f
+#define HISTORY      (BEAM_TAPS - 1U)
+#define LIMIT        0.891251f /* -1 dBFS */
+#define RELEASE      0.99979f  /* limiter recovers with a time constant of 100 ms */
+
+typedef struct
+{
+  float fir[2][BEAM_TAPS]; /* reversed: [0] belongs to the oldest sample */
+  bool use[2]; /* false: all zero */
+  float trim;
+  float gain;
+} filters_t;
+
+/* Two sets: one in use, one being prepared. `pending` passes the second one over. */
+static filters_t sets[2];
+static volatile unsigned active;
+static volatile bool pending;
+
+static float history[2][HISTORY + DSP_BLOCK];
+static float highpass_state[2][2];
+static float limiter;
+
+/* 80 Hz Butterworth high-pass at 48 kHz: scipy.signal.butter(2, 80, 'high', fs=48000) */
+static const float HP_B0 = 0.99262254f;
+static const float HP_A1 = -1.98519066f, HP_A2 = 0.98529951f;
+
+static float db_to_gain(float db) { return powf(10.0f, db / 20.0f); }
+
+/* A delay of BEAM_DELAY + extra samples, extra between -4 and 4: windowed sinc */
+static void delay_filter(float *reversed, float extra, float scale)
+{
+  float sum = 0.0f;
+  for (unsigned k = 0; k < BEAM_TAPS; k++) {
+    float t = (float)k - (float)BEAM_DELAY - extra;
+    float sinc = fabsf(t) < 1e-4f ? 1.0f : sinf(PI_F * t) / (PI_F * t);
+    float c = cosf(0.5f * PI_F * t / (float)(BEAM_DELAY + 4U));
+    float h = sinc * c * c; /* Hann window that moves with the delay */
+    reversed[BEAM_TAPS - 1U - k] = h;
+    sum += h;
+  }
+  for (unsigned k = 0; k < BEAM_TAPS; k++) reversed[k] *= scale / sum;
+}
+
+static void prepare(filters_t *f, const mic_config_t *c)
+{
+  memset(f, 0, sizeof(*f));
+  f->trim = db_to_gain(c->trim_db);
+  f->gain = c->mute ? 0.0f : db_to_gain(c->gain_db);
+
+  f->use[0] = c->mode != MIC_MODE_2;
+  f->use[1] = c->mode != MIC_MODE_1;
+
+  switch (c->mode) {
+    case MIC_MODE_2:
+      delay_filter(f->fir[1], 0.0f, 1.0f);
+      break;
+    case MIC_MODE_BEAM: {
+      /* Sound from the side of mic 1 reaches it first: delay mic 1 until mic 2 has it */
+      float half = 0.5f * MIC_SPACING_M / SPEED_OF_SOUND * DSP_FS_HZ * sinf(c->angle_deg * PI_F / 180.0f);
+      delay_filter(f->fir[0], half, 0.5f);
+      delay_filter(f->fir[1], -half, 0.5f);
+      break;
+    }
+    case MIC_MODE_DIRECTIONAL:
+      for (unsigned m = 0; m < 2U; m++) {
+        const float *table = directional_fir[c->front_mic_2 ? 1U - m : m];
+        for (unsigned k = 0; k < BEAM_TAPS; k++) f->fir[m][BEAM_TAPS - 1U - k] = table[k];
+      }
+      break;
+    case MIC_MODE_1:
+    default:
+      delay_filter(f->fir[0], 0.0f, 1.0f);
+      break;
+  }
+}
+
+void mic_dsp_init(void)
+{
+  static const mic_config_t start = {.mode = MIC_MODE_1};
+  memset(history, 0, sizeof(history));
+  memset(highpass_state, 0, sizeof(highpass_state));
+  limiter = 1.0f;
+  active = 0;
+  pending = false;
+  prepare(&sets[0], &start);
+}
+
+bool mic_dsp_configure(const mic_config_t *config)
+{
+  if (pending) return false;
+  prepare(&sets[1U - active], config);
+  pending = true;
+  return true;
+}
+
+/* Smooth change from 0 to 1 over one block, without corners that would click */
+static float fade(unsigned n)
+{
+  float w = (float)(n + 1U) / (float)DSP_BLOCK;
+  return w * w * (3.0f - 2.0f * w);
+}
+
+static void highpass(float *x, float *state)
+{
+  float s0 = state[0], s1 = state[1];
+  for (unsigned n = 0; n < DSP_BLOCK; n++) {
+    float in = x[n];
+    float y = HP_B0 * in + s0;
+    s0 = -2.0f * HP_B0 * in - HP_A1 * y + s1;
+    s1 = HP_B0 * in - HP_A2 * y;
+    x[n] = y;
+  }
+  state[0] = s0;
+  state[1] = s1;
+}
+
+/* Adds the filtered signal to y. Four outputs at a time, so that each sample is loaded
+ * from memory only once per four multiplications. Products and sums are separate steps on
+ * purpose: on the Cortex-M4 that is faster than its multiply-and-add instruction. */
+static void fir_add(const float *x, const float *h, float *y)
+{
+#define STEP(k, xa, xb, xc, xd)                                   \
+  c = h[k]; xd = p[k];                                            \
+  m0 = c * xa; m1 = c * xb; m2 = c * xc; m3 = c * xd;             \
+  a0 += m0; a1 += m1; a2 += m2; a3 += m3;
+
+  for (unsigned n = 0; n < DSP_BLOCK; n += 4U) {
+    const float *p = x + n;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float x0 = p[0], x1 = p[1], x2 = p[2], x3;
+    float c, m0, m1, m2, m3;
+    p += 3;
+    for (unsigned k = 0; k < BEAM_TAPS; k += 4U) {
+      STEP(k, x0, x1, x2, x3)
+      STEP(k + 1U, x1, x2, x3, x0)
+      STEP(k + 2U, x2, x3, x0, x1)
+      STEP(k + 3U, x3, x0, x1, x2)
+    }
+    y[n] += a0;
+    y[n + 1U] += a1;
+    y[n + 2U] += a2;
+    y[n + 3U] += a3;
+  }
+#undef STEP
+}
+
+static void filter_and_sum(const filters_t *f, float *y)
+{
+  for (unsigned n = 0; n < DSP_BLOCK; n++) y[n] = 0.0f;
+  for (unsigned m = 0; m < 2U; m++) {
+    if (f->use[m]) fir_add(history[m], f->fir[m], y);
+  }
+}
+
+static float mean_power(const float *x)
+{
+  float sum = 0.0f;
+  for (unsigned n = 0; n < DSP_BLOCK; n++) sum += x[n] * x[n];
+  return sum / (float)DSP_BLOCK;
+}
+
+void mic_dsp_run(float *mic1, float *mic2, float *out, mic_levels_t *levels)
+{
+  float *mics[2] = {mic1, mic2};
+  const filters_t *now = &sets[active];
+  const filters_t *next = pending ? &sets[1U - active] : now;
+
+  for (unsigned m = 0; m < 2U; m++) {
+    highpass(mics[m], highpass_state[m]);
+    if (m == 1U) {
+      float change = next->trim - now->trim;
+      for (unsigned n = 0; n < DSP_BLOCK; n++) mics[m][n] *= now->trim + (next != now ? change * fade(n) : 0.0f);
+    }
+    levels->mic_power[m] = mean_power(mics[m]);
+    /* Loops, because memcpy and memset of the small C library work byte by byte */
+    float *h = history[m];
+    for (unsigned n = 0; n < HISTORY; n++) h[n] = h[n + DSP_BLOCK];
+    for (unsigned n = 0; n < DSP_BLOCK; n++) h[n + HISTORY] = mics[m][n];
+  }
+
+  filter_and_sum(now, out);
+  if (next != now) {
+    float *other = mic1; /* no longer needed */
+    filter_and_sum(next, other);
+    for (unsigned n = 0; n < DSP_BLOCK; n++) out[n] += fade(n) * (other[n] - out[n]);
+  }
+
+  float gain_change = next->gain - now->gain;
+  float g = limiter;
+  float sum = 0.0f;
+  for (unsigned n = 0; n < DSP_BLOCK; n++) {
+    float v = out[n] * (next != now ? now->gain + gain_change * fade(n) : now->gain);
+    g = 1.0f - RELEASE * (1.0f - g);
+    float size = fabsf(v);
+    if (size * g > LIMIT) g = LIMIT / size;
+    v *= g;
+    out[n] = v;
+    sum += v * v;
+  }
+  limiter = g;
+  levels->out_power = sum / (float)DSP_BLOCK;
+  levels->limiter_gain = g;
+
+  if (next != now) {
+    active = 1U - active;
+    pending = false;
+  }
+}

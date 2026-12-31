@@ -11,6 +11,8 @@ add_library(cube OBJECT
   ${HAL}/Src/stm32f4xx_hal.c
   ${HAL}/Src/stm32f4xx_hal_cortex.c
   ${HAL}/Src/stm32f4xx_hal_dma.c
+  ${HAL}/Src/stm32f4xx_hal_flash.c
+  ${HAL}/Src/stm32f4xx_hal_flash_ex.c
   ${HAL}/Src/stm32f4xx_hal_gpio.c
   ${HAL}/Src/stm32f4xx_hal_i2s.c
   ${HAL}/Src/stm32f4xx_hal_i2s_ex.c
@@ -26,8 +28,11 @@ add_library(cube OBJECT
   ${DEV}/Source/Templates/system_stm32f4xx.c
   ${DEV}/Source/Templates/gcc/startup_stm32f411xe.s)
 
-add_executable(audio_streamer src/main.c src/mic_input.c src/audio_out.c src/usb_mic.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
+add_executable(audio_streamer src/main.c src/audio_io.c src/mic_dsp.c src/settings.c
+  src/test_tone.c src/usb_control.c src/usb_mic.c src/usbd_conf.c src/usbd_desc.c $<TARGET_OBJECTS:cube>)
 target_compile_options(audio_streamer PRIVATE -Wall -Wextra)
+
+set_source_files_properties(src/mic_dsp.c src/audio_io.c PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off;-fno-tree-loop-distribute-patterns")
 
 foreach(t cube audio_streamer)
   target_include_directories(${t} PRIVATE src)

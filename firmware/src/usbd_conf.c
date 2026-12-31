@@ -1,5 +1,5 @@
 /* Connects ST's USB device library to the STM32F411 USB hardware (PA11 = D-, PA12 = D+). */
-#include "mic_input.h"
+#include "audio_io.h"
 #include "usbd_core.h"
 
 PCD_HandleTypeDef hpcd;
@@ -24,7 +24,7 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef *h)
   HAL_GPIO_Init(GPIOA, &io);
 
   __HAL_RCC_USB_OTG_FS_CLK_ENABLE();
-  HAL_NVIC_SetPriority(OTG_FS_IRQn, MIC_IRQ_PRIORITY, 0);
+  HAL_NVIC_SetPriority(OTG_FS_IRQn, AUDIO_IRQ_PRIORITY, 0);
   HAL_NVIC_EnableIRQ(OTG_FS_IRQn);
 }
 
@@ -70,6 +70,7 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
   HAL_PCDEx_SetRxFiFo(&hpcd, 64);
   HAL_PCDEx_SetTxFiFo(&hpcd, 0, 32);
   HAL_PCDEx_SetTxFiFo(&hpcd, 1, 192); /* audio: one packet, with room for 4 channels */
+  HAL_PCDEx_SetTxFiFo(&hpcd, 2, 16);
   return USBD_OK;
 }
 

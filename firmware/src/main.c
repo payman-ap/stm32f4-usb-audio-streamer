@@ -1,12 +1,18 @@
-/* STM32F4 Audio Streamer: two I2S microphones as a USB microphone (48 kHz, 24-bit, stereo).
+/* STM32F4 Audio Streamer: two microphones, combined into one USB microphone
+ * (48 kHz, 24-bit), with settings over USB.
  *
  * LED on PC13: steady on = the PC is recording, slow blink = connected to the PC,
  * fast blink = waiting for USB, off = setup failed. */
-#include "mic_input.h"
+#include "audio_io.h"
+#include "mic_dsp.h"
+#include "settings.h"
 #include "stm32f4xx_hal.h"
+#include "usb_control.h"
 #include "usb_mic.h"
 #include "usbd_core.h"
 #include "usbd_desc.h"
+#include <math.h>
+#include <string.h>
 
 extern PCD_HandleTypeDef hpcd;
 
@@ -55,24 +61,87 @@ static void led_init(void)
   HAL_GPIO_Init(GPIOC, &io);
 }
 
+/* Hands changed settings to the sound processing. */
+static void apply_settings(void)
+{
+  static mic_config_t used;
+  static bool first = true;
+  mic_config_t c;
+  memset(&c, 0, sizeof(c)); /* also the padding, for memcmp */
+  c.mode = (mic_mode_t)settings[SET_MODE];
+  c.angle_deg = settings[SET_ANGLE];
+  c.front_mic_2 = settings[SET_FRONT] != 0;
+  c.trim_db = settings[SET_TRIM] * 0.1f;
+  c.gain_db = settings[SET_GAIN];
+  c.mute = settings[SET_MUTE] != 0;
+  if (!first && memcmp(&c, &used, sizeof(c)) == 0) return;
+  if (mic_dsp_configure(&c)) {
+    memcpy(&used, &c, sizeof(c));
+    first = false;
+  }
+}
+
+static int16_t power_to_cdb(float power) { return (int16_t)(1000.0f * log10f(power + 1e-13f)); }
+
+static void update_status(float cpu_load)
+{
+  audio_stats_t a;
+  audio_get_stats(&a);
+  status_report_t s = {0};
+  s.streaming = usb_mic_streaming() != 0;
+  s.mic_cdb[0] = power_to_cdb(a.mic_power[0]);
+  s.mic_cdb[1] = power_to_cdb(a.mic_power[1]);
+  s.out_cdb = power_to_cdb(a.out_power);
+  s.limiter_cdb = power_to_cdb(a.limiter_gain * a.limiter_gain);
+  s.dsp_permille = (uint16_t)(1000.0f * a.load);
+  s.dsp_peak_permille = (uint16_t)(1000.0f * a.peak_load);
+  s.cpu_permille = (uint16_t)(1000.0f * cpu_load);
+  s.late_blocks = a.late_blocks;
+  s.usb_resyncs = usb_resyncs;
+  s.usb_missed = usb_packets_missed;
+  control_set_status(&s);
+}
+
+static void update_led(uint32_t now_ms)
+{
+  uint32_t half_period = usb.dev_state == USBD_STATE_CONFIGURED ? 500U : 100U;
+  bool on = usb_mic_streaming() || (now_ms / half_period) % 2U == 0U;
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+}
+
 int main(void)
 {
   HAL_Init();
   led_init();
   clock_init();
+  settings_load();
 
-  if (mic_start() != 0) fail();
+  if (audio_start() != 0) fail();
   if (USBD_Init(&usb, &usb_descriptors, 0) != USBD_OK) fail();
   if (USBD_RegisterClass(&usb, &usb_mic_class) != USBD_OK) fail();
   if (USBD_Start(&usb) != USBD_OK) fail();
 
+  /* The processor load is measured by what is left: this loop normally takes a few cycles
+   * per turn, and a longer turn means that something else was running. */
+  uint32_t last = DWT->CYCCNT, window_start = last, idle = 0;
+  uint32_t last_ms = HAL_GetTick();
   while (1) {
-    if (usb_mic_streaming()) {
-      HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
-      HAL_Delay(50);
-    } else {
-      HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
-      HAL_Delay(usb.dev_state == USBD_STATE_CONFIGURED ? 500 : 100);
+    uint32_t now = DWT->CYCCNT;
+    if (now - last < 60U) idle += now - last;
+    last = now;
+
+    uint32_t now_ms = HAL_GetTick();
+    if (now_ms == last_ms) continue;
+    last_ms = now_ms;
+
+    apply_settings();
+    settings_poll(now_ms);
+    if (now_ms % 50U == 0U) {
+      update_led(now_ms);
+      uint32_t window = DWT->CYCCNT - window_start;
+      update_status(1.0f - (float)idle / (float)window);
+      window_start += window;
+      idle = 0;
     }
   }
 }
