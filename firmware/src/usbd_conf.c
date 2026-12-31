@@ -89,7 +89,6 @@ static void renew_skipped_packets(void)
 void OTG_FS_IRQHandler(void)
 {
   if (USB_OTG_FS->GINTSTS & USB_OTG_GINTSTS_SOF) renew_skipped_packets();
-  USB_OTG_FS->GINTSTS = USB_OTG_GINTSTS_IISOIXFR | USB_OTG_GINTSTS_PXFR_INCOMPISOOUT; /* see above */
   HAL_PCD_IRQHandler(&hpcd);
 }
 
@@ -106,6 +105,11 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
   hpcd.pData = pdev;
   pdev->pData = &hpcd;
   if (HAL_PCD_Init(&hpcd) != HAL_OK) return USBD_FAIL;
+
+  /* Skipped audio packets are handled by renew_skipped_packets, and ST's driver must never see
+   * them: for the speaker it blocks everything from the PC until that endpoint has stopped. If
+   * the PC closes the speaker just then, it waits forever, and no setting arrives any more. */
+  USB_OTG_FS->GINTMSK &= ~(USB_OTG_GINTMSK_IISOIXFRM | USB_OTG_GINTMSK_PXFRM_IISOOXFRM);
 
   /* The USB block has 320 words of packet memory in total. */
   HAL_PCDEx_SetRxFiFo(&hpcd, 168);   /* two speaker packets of 74 words, and the rest */
